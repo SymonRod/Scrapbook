@@ -69,6 +69,10 @@ Not done yet, roughly in order:
       1.21.1. The API client (`mod/src/main/java/tech/serod/scrapbook/api/`) has
       no Minecraft classes and can be shared as it is; jars will be named
       `scrapbook-<loader>-<minecraft>-<version>.jar`.
+- [ ] **Port the service to Java**: one language for the whole project and
+      data models shared with the mod. It must keep implementing
+      [`CONTRACT.md`](CONTRACT.md), so the mod does not change; it also opens the
+      way to running the service inside the Minecraft server as a mod or plugin.
 - [ ] **S3-compatible storage** as an alternative to files on disk.
 - [ ] Listing on Modrinth and CurseForge.
 
