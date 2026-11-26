@@ -1,0 +1,10 @@
+{
+  "icon": "scrapbook:textures/gui/sidebar_button.png",
+  "sort_index": 650,
+  "click": [
+    "command:/scrapbook open"
+  ],
+  "required_mods": [
+    "scrapbook"
+  ]
+}

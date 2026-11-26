@@ -1,0 +1,42 @@
+# Example deployment. Copy it to compose.yml, adjust the paths, port, title and
+# administrators, then start it with:  docker compose up -d --build
+services:
+  scrapbook:
+    build: .
+    image: scrapbook:latest
+    container_name: scrapbook
+    restart: unless-stopped
+    user: "1000:1000"
+    environment:
+      SCRAPBOOK_TITLE: "Scrapbook"
+      SCRAPBOOK_USERCACHE: /usercache.json
+      # Dashed UUIDs, comma separated.
+      SCRAPBOOK_ADMIN_UUIDS: ""
+      # SCRAPBOOK_MAX_UPLOAD_MB: "25"
+      # SCRAPBOOK_QUOTA_MB: "5120"
+      # SCRAPBOOK_RATE_PER_MINUTE: "30"
+      # SCRAPBOOK_AUTH_RATE_PER_MINUTE: "20"
+      # SCRAPBOOK_TOKEN_DAYS: "30"
+      # Address(es) of the reverse proxy whose X-Forwarded-For is trusted
+      # (comma separated). Inside the container a proxy on the host shows up as
+      # the Docker network gateway (often 172.17.0.1 or 172.18.0.1); a proxy
+      # container shows up with its own IP. Without this, every request appears
+      # to come from the proxy and the per-IP authentication limit is shared by
+      # all players. Never "*".
+      # FORWARDED_ALLOW_IPS: "172.18.0.1"
+    volumes:
+      # Storage (database and images): must be writable by UID/GID 1000.
+      - /path/to/scrapbook-data:/data
+      # usercache.json of the Minecraft server, read-only.
+      - /path/to/minecraft-server/usercache.json:/usercache.json:ro
+    # Published on loopback only, for a reverse proxy on the same host. If you
+    # publish it on all interfaces instead, clients can reach the service
+    # without the proxy: keep FORWARDED_ALLOW_IPS limited to the proxy so they
+    # cannot forge X-Forwarded-For.
+    ports:
+      - "127.0.0.1:8080:8080"
+    # Behind Traefik, instead of "ports", something like:
+    # labels:
+    #   - traefik.enable=true
+    #   - traefik.http.routers.scrapbook.rule=Host(`scrapbook.example.com`)
+    #   - traefik.http.services.scrapbook.loadbalancer.server.port=8080

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#121416">
+  <title>{{TITLE}}</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <a class="brand" href="/" data-i18n-label="home">
+        <span class="brand-block" aria-hidden="true"></span>
+        <span class="brand-text">
+          <span class="brand-title" id="site-title">{{TITLE}}</span>
+          <span class="brand-sub" data-i18n="tagline">Screenshots from the server</span>
+        </span>
+      </a>
+      <p class="counter" id="counter" aria-live="polite"></p>
+    </div>
+    <nav class="filters" id="filters" data-i18n-label="filterByPlayer">
+      <button type="button" class="chip is-active" data-owner="" aria-pressed="true" data-i18n="all">All</button>
+    </nav>
+  </header>
+
+  <main>
+    <ul class="grid" id="grid" data-i18n-label="screenshots"></ul>
+    <p class="status" id="status" role="status"></p>
+    <div class="sentinel" id="sentinel" aria-hidden="true"></div>
+  </main>
+
+  <div class="viewer" id="viewer" role="dialog" aria-modal="true" aria-labelledby="viewer-author" hidden>
+    <div class="viewer-backdrop" data-close></div>
+    <div class="viewer-body">
+      <figure class="viewer-stage">
+        <img id="viewer-img" alt="">
+        <div class="viewer-spinner" id="viewer-spinner" aria-hidden="true"></div>
+        <button type="button" class="nav nav-prev" id="viewer-prev" data-i18n-label="previous">&#8249;</button>
+        <button type="button" class="nav nav-next" id="viewer-next" data-i18n-label="next">&#8250;</button>
+      </figure>
+      <aside class="viewer-info">
+        <div class="viewer-head">
+          <img class="avatar avatar-lg" id="viewer-avatar" alt="" width="40" height="40">
+          <div>
+            <h2 id="viewer-author"></h2>
+            <time id="viewer-date"></time>
+          </div>
+          <button type="button" class="close" data-close data-i18n-label="close">&times;</button>
+        </div>
+        <p class="caption" id="viewer-caption"></p>
+        <dl class="facts" id="viewer-facts"></dl>
+        <div class="actions">
+          <a class="button" id="viewer-original" href="#" target="_blank" rel="noopener" data-i18n="openOriginal">Open original</a>
+          <a class="button button-ghost" id="viewer-download" href="#" download data-i18n="downloadPng">Download PNG</a>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <noscript><p class="status">This gallery needs JavaScript.</p></noscript>
+</body>
+</html>
