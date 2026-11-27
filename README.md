@@ -53,7 +53,7 @@ Whoever runs the service can read everything stored on it.
 
 ## Roadmap
 
-Not done yet, roughly in order:
+Done items are ticked; the rest, roughly in order:
 
 - [x] **BlueMap markers**: public screenshots as markers on the BlueMap web map,
       at the place where they were taken, with thumbnail, caption, author and

@@ -151,7 +151,7 @@ on to step 3: against a normal service it will get a 401.
   (Minecraft formatting codes) and rejects control characters.
 - `world`: `null` for old screenshots uploaded from the folder; `biome` may be
   missing. `owner.name` is the last name the service has seen.
-- `urls`: paths relative to `<base>`. Until version 1.0 of the mod the web
+- `urls`: paths relative to `<base>`. Up to version 1.0 of the mod the web
   variants were WebP (`thumbWebp`, `viewWebp`); they are JPEG now, because the
   JDK has no WebP encoder. The mod only uses `thumbPng` and `original`.
 
@@ -343,12 +343,9 @@ comes from a trusted proxy: the right-most address in the header that is not
 itself a trusted proxy. The service speaks plain HTTP; since the mod requires
 `https://`, it always sits behind a TLS reverse proxy in production.
 
-The environment variables of the Python service are gone (`SCRAPBOOK_DATA_DIR`,
-`SCRAPBOOK_TITLE`, `SCRAPBOOK_USERCACHE`, `SCRAPBOOK_ADMIN_UUIDS`,
-`SCRAPBOOK_MAX_UPLOAD_MB`, `SCRAPBOOK_QUOTA_MB`, `SCRAPBOOK_RATE_PER_MINUTE`,
-`SCRAPBOOK_AUTH_RATE_PER_MINUTE`, `SCRAPBOOK_TOKEN_DAYS`,
-`SCRAPBOOK_SESSION_URL`, `SCRAPBOOK_AUTH_INSECURE`, and uvicorn's
-`FORWARDED_ALLOW_IPS`): each has the key of the same meaning above.
+The settings that the old Python service read from environment variables are the
+keys above, with the same meaning; the migration notes in
+[`mod/README.md`](mod/README.md#migrating-from-the-python-service) list them.
 
 Every request body is capped at 64 KiB, except the screenshot upload, which has
 its own limit; both are enforced while the body is read. When a declared
@@ -399,9 +396,10 @@ that have `world` data (an immutable snapshot, replaced after every change and
 read without any lock: it never blocks). Listener events are queued (10,000 at
 most); if a listener falls that far behind, further events are dropped with a
 log line and, once the backlog is gone, `ScreenshotListener.eventsLost()` asks
-it to rebuild from that list. The running service is
-`ScrapbookServerMod.service()`. `ScrapbookServer.setBlueMapMaps(...)` is how the BlueMap
-integration tells the service which map shows which dimension (see BlueMap).
+it to rebuild from that list. `ScrapbookServerMod.service()` returns the
+running service as an `Optional`, empty while the service is not running.
+`ScrapbookServer.setBlueMapMaps(...)` is how the BlueMap integration tells the service
+which map shows which dimension (see BlueMap).
 
 ## BlueMap
 

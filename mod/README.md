@@ -192,7 +192,7 @@ scrapbook/
   store/avatars.json            avatar fetch times
   store/screenshots/<id>.json   one file per screenshot
   media/<id>/original.png thumb.png thumb.jpg view.jpg
-  media/avatars/<uuid>.png
+  media/avatars/<uuid without dashes>.png
   tmp/                          uploads in progress (emptied at start)
 ```
 
@@ -216,8 +216,13 @@ Older versions used a separate Python service with a `db.sqlite3`. To move its d
    screenshots, tokens (so nobody has to sign in again) and avatar records are kept.
 3. Point `dataDir` at that folder and start the server. The JPEG variants of the old
    screenshots are built in the background, one at a time, and the old `.webp` files are
-   deleted; a variant requested before that is built on the spot.
-4. Point the reverse proxy at the new port, and delete `db.sqlite3` once all is well.
+   deleted; a variant requested before that is built on the spot. The old settings were
+   environment variables (`SCRAPBOOK_*`, and `FORWARDED_ALLOW_IPS` for the proxies): they are
+   not read any more, so put their values in `scrapbook-server.toml` under the keys of the
+   table above (`SCRAPBOOK_QUOTA_MB` becomes `quotaMb`, `FORWARDED_ALLOW_IPS` becomes
+   `trustedProxies`).
+4. Point the reverse proxy at the service's port (`port`, 8102 by default), and delete
+   `db.sqlite3` once all is well.
 
 The service refuses to start on a folder that has a `db.sqlite3` but no `store/`, so the
 old data is never shadowed by an empty store. Running the script again needs `--force`; it

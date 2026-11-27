@@ -8,7 +8,7 @@
   "scrapbook.configuration.baseUrl.tooltip": "Indirizzo del servizio Scrapbook, senza /api/v1 (per esempio https://scrapbook.example.com). Deve usare https:// (http:// solo per localhost). Finché è vuoto il mod non fa nulla da solo.",
   "scrapbook.configuration.autoUpload": "Caricamento automatico",
   "scrapbook.configuration.autoUpload.tooltip": "Carica ogni nuovo screenshot fatto in multiplayer.",
-  "scrapbook.configuration.shareByDefault": "Condividi automaticamente",
+  "scrapbook.configuration.shareByDefault": "Condividi per impostazione predefinita",
   "scrapbook.configuration.shareByDefault.tooltip": "Se attivo i nuovi screenshot sono subito pubblici; altrimenti nascono privati.",
   "scrapbook.chat.prefix": "[Scrapbook]",
   "scrapbook.chat.uploaded_private": "Screenshot caricato (privato).",
