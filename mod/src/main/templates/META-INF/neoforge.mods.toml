@@ -29,3 +29,11 @@ displayTest="IGNORE_ALL_VERSION"
     versionRange="${minecraft_version_range}"
     ordering="NONE"
     side="CLIENT"
+
+# Soft dependency: waypoint button in the viewer. Scrapbook loads and works without it.
+[[dependencies.${mod_id}]]
+    modId="xaerominimap"
+    type="optional"
+    versionRange="[26.5.0,)"
+    ordering="NONE"
+    side="CLIENT"

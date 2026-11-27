@@ -293,6 +293,11 @@ Tokens are kept in the database as hashes only.
   a toast "Screenshot uploaded" and a chat message with the clickable actions
   `[Publish]` and `[Open gallery]`. On failure the toast says so and the
   screenshot stays queued for another attempt; the local file is never touched.
+- **Xaero's Minimap (optional).** If it is installed, the viewer of a screenshot
+  with `world` data has an "Add waypoint" button: it creates a waypoint named after
+  the caption (or the owner), at the screenshot's position, in the waypoint world of
+  its dimension. If Xaero has no such world yet (a dimension never visited on this
+  server) or its API fails, nothing is added and the position is shown in chat.
 - **In single player, or on another server,** there is no automatic upload; the
   manual one remains.
 - **Upload queue.** An entry is dropped only when `POST /screenshots` itself
@@ -318,6 +323,5 @@ Tokens are kept in the database as hashes only.
 
 ## Later (not in this version)
 
-Chat announcement over RCON when someone publishes, BlueMap markers, Xaero
-waypoint and "take me there" from the gallery. The `world` data is already
-stored for this.
+Chat announcement over RCON when someone publishes, BlueMap markers and "take
+me there" from the gallery. The `world` data is already stored for this.

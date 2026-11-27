@@ -129,6 +129,18 @@ public final class Notifier implements UploadQueue.Listener {
         toast(ERROR_TOAST, title, Texts.error(error));
     }
 
+    /** Fallback for the waypoint button: the position as text, with a button that copies it. */
+    public void showPosition(Component label, double x, double y, double z) {
+        String coords = String.format(java.util.Locale.ROOT, "%d %d %d", (long) Math.floor(x), (long) Math.floor(y),
+                (long) Math.floor(z));
+        chat(prefix().append(label).append(": " + coords + " ").append(
+                ComponentUtils.wrapInSquareBrackets(Component.translatable("scrapbook.chat.copy")).withStyle(style -> style
+                        .withColor(ChatFormatting.AQUA)
+                        .withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, coords))
+                        .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT,
+                                Component.translatable("scrapbook.chat.copy.hover"))))));
+    }
+
     void chat(Component message) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null) {

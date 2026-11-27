@@ -93,5 +93,19 @@
   "scrapbook.error.rate_limited": "Too many uploads, retrying shortly.",
   "scrapbook.error.session_unavailable": "Mojang's servers are not responding, retrying later.",
   "sidebar_button.scrapbook.gallery": "Scrapbook",
-  "sidebar_button.scrapbook.gallery.tooltip": "Open the screenshot gallery"
+  "sidebar_button.scrapbook.gallery.tooltip": "Open the screenshot gallery",
+  "scrapbook.viewer.add_waypoint": "Add waypoint",
+  "scrapbook.viewer.add_waypoint.tooltip": "Add a Xaero's Minimap waypoint at the place where this screenshot was taken.",
+  "scrapbook.waypoint.name": "%s's screenshot",
+  "scrapbook.waypoint.name.date": "Screenshot of %s",
+  "scrapbook.toast.waypoint_added": "Waypoint added",
+  "scrapbook.toast.waypoint_added.detail": "%s",
+  "scrapbook.toast.waypoint_exists": "Waypoint already added",
+  "scrapbook.toast.waypoint_failed": "Waypoint not added",
+  "scrapbook.toast.waypoint_no_world": "Join a world first.",
+  "scrapbook.toast.waypoint_dimension": "Xaero does not know that dimension on this server yet: visit it once. The position is in the chat.",
+  "scrapbook.toast.waypoint_error": "Xaero's Minimap did not accept it. The position is in the chat.",
+  "scrapbook.chat.position": "Position of \"%s\"",
+  "scrapbook.chat.copy": "Copy",
+  "scrapbook.chat.copy.hover": "Copy the coordinates to the clipboard"
 }
