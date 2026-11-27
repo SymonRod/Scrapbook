@@ -1,6 +1,0 @@
-# Pinned versions for reproducible builds.
-fastapi==0.165.0
-uvicorn==0.54.0
-python-multipart==0.0.34
-pillow==13.0.0
-httpx==0.29.0

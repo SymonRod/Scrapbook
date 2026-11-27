@@ -11,9 +11,10 @@ logoFile="scrapbook_logo.png"
 # Pixel art: no smoothing when the logo is scaled.
 logoBlur=false
 description='''
-Share screenshots with the other players of your server: uploads them to a Scrapbook service and adds an in-game gallery to browse and publish them.
+Share screenshots with the other players of your server: uploads them to a Scrapbook service and adds an in-game gallery to browse and publish them. On a dedicated server it runs the Scrapbook service itself (API, storage and web gallery).
 '''
-# Client-only mod: the server does not need it and it is ignored by the version check.
+# Optional on both sides: the client and the server talk over HTTP only, never over the
+# game connection, so a client with the mod can join a server without it and vice versa.
 displayTest="IGNORE_ALL_VERSION"
 
 [[dependencies.${mod_id}]]
@@ -21,11 +22,11 @@ displayTest="IGNORE_ALL_VERSION"
     type="required"
     versionRange="[${neo_version},)"
     ordering="NONE"
-    side="CLIENT"
+    side="BOTH"
 
 [[dependencies.${mod_id}]]
     modId="minecraft"
     type="required"
     versionRange="${minecraft_version_range}"
     ordering="NONE"
-    side="CLIENT"
+    side="BOTH"

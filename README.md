@@ -6,15 +6,20 @@ Press F2 as usual: the screenshot is uploaded to your group's Scrapbook, private
 by default. Publish the ones you like, and everyone can browse them in game or
 on a web page, long after the world is gone.
 
-Scrapbook has two parts:
+Scrapbook is a single NeoForge mod for Minecraft 1.21.1 ([`mod/`](mod/)) with
+two sides:
 
-- **[`mod/`](mod/)**: a client-only NeoForge mod for Minecraft 1.21.1. It uploads
-  screenshots in the background and adds an in-game gallery (default key `G`,
-  plus a button in the FTB Library sidebar when that mod is installed) with
-  vanilla-style widgets. Nothing is installed on the Minecraft server.
-- **[`service/`](service/)**: a small self-hosted web service (Python, FastAPI,
-  SQLite, files on disk) with the API and a read-only web gallery of the public
-  screenshots. It ships with a Dockerfile and an example compose file.
+- **On the players' clients** it uploads screenshots in the background and adds
+  an in-game gallery (default key `G`, plus a button in the FTB Library sidebar
+  when that mod is installed) with vanilla-style widgets.
+- **On the dedicated server** the same jar runs the Scrapbook service inside the
+  Minecraft server: the HTTP API, the storage (JSON files and images on disk)
+  and a read-only web gallery of the public screenshots. It starts and stops
+  with the server and never runs on the server thread. No separate service to
+  deploy.
+
+The mod is optional on both sides: players without it can still join, and the
+clients work with any Scrapbook service they are pointed at.
 
 Players need no account or password: the mod proves who they are with their
 Minecraft session, the same way a server in online mode does. The interface
@@ -22,9 +27,10 @@ between the two parts is described in [`CONTRACT.md`](CONTRACT.md).
 
 ## Quick start
 
-1. Run the service somewhere reachable over HTTPS: see
-   [`service/README.md`](service/README.md).
-2. Give the players the mod jar (from the releases page) and a
+1. Put the mod jar (from the releases page) in the server's `mods/` folder and
+   start the server: the service listens on port 8102. Put an HTTPS reverse
+   proxy in front of it (see [`mod/README.md`](mod/README.md#running-the-service-on-the-server)).
+2. Give the players the same jar and a
    `config/scrapbook-client.toml` with your address:
 
    ```toml
@@ -35,7 +41,8 @@ between the two parts is described in [`CONTRACT.md`](CONTRACT.md).
    Until `baseUrl` is set the mod does nothing. `serverAddresses` limits
    automatic uploads to your server; leave it empty for any multiplayer server.
 
-Details on building and configuring the mod are in [`mod/README.md`](mod/README.md).
+Details on building and configuring the mod, the server side and the migration
+from the old Python service are in [`mod/README.md`](mod/README.md).
 
 ## Privacy
 
@@ -69,10 +76,9 @@ Not done yet, roughly in order:
       1.21.1. The API client (`mod/src/main/java/tech/serod/scrapbook/api/`) has
       no Minecraft classes and can be shared as it is; jars will be named
       `scrapbook-<loader>-<minecraft>-<version>.jar`.
-- [ ] **Port the service to Java**: one language for the whole project and
-      data models shared with the mod. It must keep implementing
-      [`CONTRACT.md`](CONTRACT.md), so the mod does not change; it also opens the
-      way to running the service inside the Minecraft server as a mod or plugin.
+- [x] **Port the service to Java**: the service now runs inside the Minecraft
+      dedicated server as part of the mod (version 1.1.0), still implementing
+      [`CONTRACT.md`](CONTRACT.md). The web variants are JPEG instead of WebP.
 - [ ] **S3-compatible storage** as an alternative to files on disk.
 - [ ] Listing on Modrinth and CurseForge.
 

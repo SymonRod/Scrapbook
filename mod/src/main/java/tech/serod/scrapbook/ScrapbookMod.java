@@ -7,8 +7,8 @@ import net.neoforged.fml.common.Mod;
 import tech.serod.scrapbook.client.ScrapbookClient;
 
 /**
- * Entry point. Client-only mod: on a dedicated server FML does not load this class, so
- * the mod stays inert.
+ * Client entry point. On a dedicated server FML does not load this class; the server side
+ * starts from {@link tech.serod.scrapbook.neoforge.ScrapbookServerMod} instead.
  */
 @Mod(value = ScrapbookMod.MOD_ID, dist = Dist.CLIENT)
 public final class ScrapbookMod {

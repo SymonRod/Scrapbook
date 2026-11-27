@@ -15,8 +15,9 @@ import java.util.Arrays;
 import java.util.Optional;
 import java.util.Random;
 import javax.imageio.ImageIO;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
 import tech.serod.scrapbook.api.model.MeInfo;
 import tech.serod.scrapbook.api.model.Screenshot;
@@ -24,18 +25,42 @@ import tech.serod.scrapbook.api.model.ScreenshotPage;
 import tech.serod.scrapbook.api.model.UploadMeta;
 import tech.serod.scrapbook.api.model.UploadResult;
 import tech.serod.scrapbook.api.model.WorldInfo;
+import tech.serod.scrapbook.server.ScrapbookServer;
+import tech.serod.scrapbook.server.ServerConfig;
 
 /**
- * Test against the real service in development mode ({@code SCRAPBOOK_AUTH_INSECURE=1}).
- * Runs only when the {@code SCRAPBOOK_IT_URL} variable is set.
+ * The API client against the real service in development mode ({@code authInsecure}): by
+ * default the Java service started in this JVM on an ephemeral port; with the
+ * {@code SCRAPBOOK_IT_URL} variable set, an external service at that address instead.
  */
-@EnabledIfSystemProperty(named = "scrapbook.it.url", matches = ".+")
 class LiveServiceTest {
     @TempDir
     Path tmp;
 
+    private ScrapbookServer server;
+    private String base;
+
+    @BeforeEach
+    void startService() throws Exception {
+        String external = System.getProperty("scrapbook.it.url", "");
+        if (!external.isBlank()) {
+            base = external;
+            return;
+        }
+        server = new ScrapbookServer(ServerConfig.builder(tmp.resolve("service")).bindAddress("127.0.0.1").port(0)
+                .authInsecure(true).sessionUrl("http://127.0.0.1:1").build());
+        server.start();
+        base = "http://127.0.0.1:" + server.port();
+    }
+
+    @AfterEach
+    void stopService() {
+        if (server != null) {
+            server.stop(Duration.ofSeconds(3));
+        }
+    }
+
     private ScrapbookApi api(TokenStore tokens, String user) {
-        String base = System.getProperty("scrapbook.it.url");
         SessionAuthenticator auth = new SessionAuthenticator() {
             @Override
             public String username() {
@@ -106,9 +131,9 @@ class LiveServiceTest {
         assertTrue(api.players().stream().anyMatch(p -> p.name().equals(user)));
 
         // Invalid token: 401 on the public list too, new handshake and retry.
-        tokens.save(System.getProperty("scrapbook.it.url"), user, "fake-token", Instant.now().plus(Duration.ofDays(1)), null);
+        tokens.save(base, user, "fake-token", Instant.now().plus(Duration.ofDays(1)), null);
         assertTrue(api.list(false, null, 5, null).items().size() > 0);
-        assertFalse("fake-token".equals(tokens.tokenFor(System.getProperty("scrapbook.it.url"), user)));
+        assertFalse("fake-token".equals(tokens.tokenFor(base, user)));
 
         api.delete(s.id());
         assertEquals(404, assertThrows(ApiException.class, () -> api.get(s.id())).status());

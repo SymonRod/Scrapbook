@@ -1,9 +1,9 @@
 # Scrapbook: mod
 
-**Client-only** mod for NeoForge 21.1.x (Minecraft 1.21.1), mod id `scrapbook`. It uploads
-screenshots to a Scrapbook service and adds an in-game gallery to browse and publish them.
-The contract with the service is in [`../CONTRACT.md`](../CONTRACT.md); the service lives
-in [`../service/`](../service/).
+Mod for NeoForge 21.1.x (Minecraft 1.21.1), mod id `scrapbook`. On clients it uploads
+screenshots to a Scrapbook service and adds an in-game gallery to browse and publish them;
+on a dedicated server it runs that service (HTTP API, storage, web gallery) inside the
+Minecraft server. The interface between the two sides is in [`../CONTRACT.md`](../CONTRACT.md).
 
 ## Build
 
@@ -11,22 +11,33 @@ Java 21 is required; Gradle comes with the wrapper.
 
 ```sh
 ./gradlew build          # compiles, runs the tests, writes build/libs/scrapbook-<version>.jar
-./gradlew test           # tests only (API client against a fake service)
+./gradlew test           # tests only: API client, and the service over real HTTP
 ./gradlew runClient      # development client (folder run/)
+./gradlew runServer      # development dedicated server with the service (folder run/)
 ```
 
-The jar goes into the clients' `mods/` folder; the server does not need it.
+The same jar goes into the clients' and the server's `mods/` folder. It is optional on both
+sides: a client with it can join a server without it, and the other way round (the two
+sides talk over HTTP only).
 
 ## Layout
 
 ```
 src/main/java/tech/serod/scrapbook/
-  ScrapbookMod.java         entry point (@Mod, dist = CLIENT)
+  ScrapbookMod.java         client entry point (@Mod, dist = CLIENT)
   api/                      API client without Minecraft classes:
                             HTTP, JSON, handshake, token, upload queue, disk cache
   client/                   configuration, key, commands, screenshot event, notifications
   client/ui/                screens: gallery (tabs and grid) and full screen viewer
-src/test/java/...           JUnit tests against a fake service (com.sun.net.httpserver)
+  neoforge/                 server entry point (@Mod, dist = DEDICATED_SERVER) and
+                            config/scrapbook-server.toml
+  server/                   the service, without Minecraft classes (JDK, Gson, SLF4J only):
+                            HTTP routes, JSON store, images, avatars, authentication
+src/main/resources/scrapbook-web/   web gallery (HTML, CSS, JS, no build step)
+src/test/java/.../api/      API client tests against a fake service, and against the real one
+src/test/java/.../server/   service tests: the real service on an ephemeral port, a fake
+                            Mojang session server, requests over HTTP
+../tools/migrate_from_python_service.py   migration from the old Python service
 ```
 
 Files created in game:
@@ -77,15 +88,136 @@ inventory (`assets/scrapbook/sidebar_buttons/gallery.json`). It runs the client 
 `/scrapbook open`. There is no code or dependency on FTB Library: without it the file is
 simply ignored.
 
-## Trying it with a local service
+## Running the service on the server
 
-1. Start the service in development mode (see `../service/README.md`), for example on
-   port 8080 with `SCRAPBOOK_AUTH_INSECURE=1`.
+Put the jar in the dedicated server's `mods/` folder. When the server has started, the
+service starts listening (default port 8102) and logs `Scrapbook service listening on …`;
+it stops when the server stops. It runs only on a dedicated server, never in single
+player or on a LAN world. Everything it does runs on its own threads (daemon, below
+normal priority): a small HTTP pool, one image thread, two threads for avatar fetches.
+When the HTTP pool and its queue are full, new requests get a quick 503.
+
+### Configuration
+
+`config/scrapbook-server.toml`, created at the first start (on the server only; a change
+needs a restart):
+
+```toml
+enabled = true                  # run the service with this server
+port = 8102
+bindAddress = "0.0.0.0"         # "127.0.0.1" if the reverse proxy runs on this machine
+dataDir = "scrapbook"           # relative to the server folder unless absolute
+title = "Scrapbook"             # title of the web gallery
+restrictToKnownPlayers = true   # only players who joined this server (usercache.json)
+usercache = ""                  # empty: this server's own usercache.json
+adminUuids = []                 # may delete any screenshot
+maxUploadMb = 25
+quotaMb = 5120
+ratePerMinute = 30              # uploads per player
+authRatePerMinute = 20          # sign-in requests per client IP address
+tokenDays = 30
+trustedProxies = ["127.0.0.1", "::1"]   # proxies whose X-Forwarded-For is trusted
+publicUrl = ""                  # e.g. "https://scrapbook.example.com", for integrations
+blueMapUrl = ""                 # reserved for map links
+sessionUrl = "https://sessionserver.mojang.com"
+authInsecure = false            # DEVELOPMENT ONLY: no Mojang check, any name accepted
+```
+
+The full table is in [`../CONTRACT.md`](../CONTRACT.md#service-limits-and-configuration).
+
+**Who may sign in.** With `restrictToKnownPlayers` only players listed in the server's
+`usercache.json` can sign in. That file is only an approximation of "players of this
+server": Minecraft keeps at most 1000 recent profiles there, including names it merely
+looked up (`/whitelist add`, `/op`). A player who has signed in once stays allowed for good,
+so regulars who drop out of the file are not locked out. There is no ban list yet.
+
+### Port and reverse proxy
+
+The service speaks plain HTTP and the mod accepts only `https://` addresses (except
+loopback), so put a TLS reverse proxy (Caddy, nginx, Traefik…) in front of it, at the
+root of its own host name (for example `https://scrapbook.example.com/`), not under a
+sub-path. Expose the proxy, not port 8102: bind the service to `127.0.0.1` when the
+proxy is on the same machine, or firewall the port.
+
+- **Client IP.** The per-IP sign-in limit needs the real client address. It is taken
+  from `X-Forwarded-For` only for requests coming from `trustedProxies` (default:
+  loopback). If the proxy runs elsewhere (another machine, a container), add its address;
+  otherwise every player shares the proxy's limit. Never trust `*` if the port is
+  reachable without the proxy: clients could forge their address.
+- **Body size.** Allow request bodies a little above `maxUploadMb` on the proxy
+  (nginx `client_max_body_size 26m;`), and let it buffer requests (the default for
+  nginx and Caddy): slow clients then hold the proxy, not the service's few threads.
+- **Login in front of the gallery.** If you protect the web page, exclude `/api/` and
+  `/media/`, or the mod stops working.
+- Outbound HTTPS to `sessionserver.mojang.com` and `textures.minecraft.net` is needed
+  (sign-in check and avatars).
+
+A minimal Caddy example:
+
+```
+scrapbook.example.com {
+    reverse_proxy 127.0.0.1:8102
+}
+```
+
+### Data folder
+
+```
+scrapbook/
+  store/format.json             store version
+  store/players.json            players who signed in
+  store/tokens.json             token hashes (never the tokens)
+  store/avatars.json            avatar fetch times
+  store/screenshots/<id>.json   one file per screenshot
+  media/<id>/original.png thumb.png thumb.jpg view.jpg
+  media/avatars/<uuid>.png
+  tmp/                          uploads in progress (emptied at start)
+```
+
+Every change rewrites one small JSON file atomically, so a crash never corrupts the
+store. To back up, copy the folder (ideally with the server stopped; otherwise copy
+`store/` before `media/`).
+
+### Migrating from the Python service
+
+Older versions used a separate Python service with a `db.sqlite3`. To move its data:
+
+1. Stop the old service, and copy its data folder (the one with `db.sqlite3` and
+   `media/`) to the Minecraft server, for example as `scrapbook/` in the server folder.
+2. Run, with Python 3.8 or newer (standard library only):
+
+   ```sh
+   python3 tools/migrate_from_python_service.py /path/to/server/scrapbook
+   ```
+
+   It reads `db.sqlite3` (without changing it) and writes `store/` next to it. Players,
+   screenshots, tokens (so nobody has to sign in again) and avatar records are kept.
+3. Point `dataDir` at that folder and start the server. The JPEG variants of the old
+   screenshots are built in the background, one at a time, and the old `.webp` files are
+   deleted; a variant requested before that is built on the spot.
+4. Point the reverse proxy at the new port, and delete `db.sqlite3` once all is well.
+
+The service refuses to start on a folder that has a `db.sqlite3` but no `store/`, so the
+old data is never shadowed by an empty store.
+
+### Integrations
+
+Server-side code (for example a BlueMap add-on) can use
+`ScrapbookServerMod.service()` to get the running `ScrapbookServer`, then
+`addListener(ScreenshotListener)` (published, unpublished, deleted, caption changed,
+called on a service thread, never the server thread) and `publicScreenshotsWithWorld()`.
+
+## Trying it locally
+
+1. Run `./gradlew runServer` once (and accept the EULA in `run/eula.txt`) so that
+   `run/config/scrapbook-server.toml` is created,
+   set `authInsecure = true` and `bindAddress = "127.0.0.1"`, and start it again: the
+   service answers on http://localhost:8102/ and logs a warning about development mode.
 2. Run `./gradlew runClient` once so that `run/config/scrapbook-client.toml` is created,
    then set:
 
    ```toml
-   baseUrl = "http://localhost:8080"
+   baseUrl = "http://localhost:8102"
    ```
 
    (`http://` is fine here because the address is loopback.)
@@ -95,8 +227,10 @@ simply ignored.
    it with the offline UUID. In single player automatic upload is off: after F2 an
    `[Upload]` link appears in chat, or use "Upload old screenshots" in the gallery.
 
-Automated test of the API client against the real service (in development mode):
+`./gradlew test` also runs the API client against the real service, started in the test
+JVM in development mode (`LiveServiceTest`). To point it at an external service instead
+(running with `authInsecure = true`):
 
 ```sh
-SCRAPBOOK_IT_URL=http://localhost:8080 ./gradlew test --tests '*LiveServiceTest*'
+SCRAPBOOK_IT_URL=http://localhost:8102 ./gradlew test --tests '*LiveServiceTest*'
 ```

@@ -328,8 +328,8 @@ final class FakeService implements AutoCloseable {
         s.add("world", com.google.gson.JsonNull.INSTANCE);
         JsonObject urls = new JsonObject();
         urls.addProperty("thumbPng", "/media/" + id + "/thumb.png");
-        urls.addProperty("thumbWebp", "/media/" + id + "/thumb.webp");
-        urls.addProperty("viewWebp", "/media/" + id + "/view.webp");
+        urls.addProperty("thumbJpeg", "/media/" + id + "/thumb.jpg");
+        urls.addProperty("viewJpeg", "/media/" + id + "/view.jpg");
         urls.addProperty("original", "/media/" + id + "/original.png");
         s.add("urls", urls);
         return s;

@@ -51,8 +51,9 @@ neoForge {
 }
 
 dependencies {
-    // Tests only: the API client does not depend on Minecraft, so the tests run without
-    // the game; they only need Gson and SLF4J, in the versions shipped with Minecraft 1.21.1.
+    // Tests only: the API client and the service (packages api and server) do not depend on
+    // Minecraft, so the tests run without the game; they only need Gson and SLF4J, in the
+    // versions shipped with Minecraft 1.21.1.
     testImplementation 'com.google.code.gson:gson:2.10.1'
     testImplementation 'org.slf4j:slf4j-api:2.0.9'
     testRuntimeOnly 'org.slf4j:slf4j-simple:2.0.9'
@@ -87,8 +88,8 @@ tasks.withType(JavaCompile).configureEach {
 
 tasks.named('test', Test) {
     useJUnitPlatform()
-    // Optional test against the real service: SCRAPBOOK_IT_URL=http://localhost:8080 ./gradlew test
-    // (the service must run with SCRAPBOOK_AUTH_INSECURE=1).
+    // LiveServiceTest runs the API client against the Java service started in the test JVM; with
+    // SCRAPBOOK_IT_URL=http://localhost:8102 it targets an external service instead (authInsecure on).
     systemProperty 'scrapbook.it.url', providers.environmentVariable('SCRAPBOOK_IT_URL').getOrElse('')
     testLogging {
         events 'passed', 'skipped', 'failed'

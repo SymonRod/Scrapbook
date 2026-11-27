@@ -1,13 +1,21 @@
 # Scrapbook: contract between the mod and the service
 
-Scrapbook lets the players of a Minecraft server share their screenshots. Two components:
+Scrapbook lets the players of a Minecraft server share their screenshots. One
+NeoForge 1.21.1 mod (`scrapbook`, folder `mod/`) with two sides:
 
-- `service/`: HTTP API, on-disk storage and web gallery (Python, FastAPI).
-- `mod/`: **client-only** NeoForge 1.21.1 mod (`scrapbook`) that uploads
-  screenshots and shows the gallery in game.
+- **Client**: uploads screenshots and shows the gallery in game
+  (`tech.serod.scrapbook.client`, with the Minecraft-free API client in
+  `tech.serod.scrapbook.api`).
+- **Service**: on a dedicated server the same jar runs the HTTP API, the on-disk
+  storage and the web gallery inside the Minecraft server process
+  (`tech.serod.scrapbook.server`, plain Java with no Minecraft classes, started
+  and stopped by `tech.serod.scrapbook.neoforge.ScrapbookServerMod`). It never
+  runs on the integrated (single player or LAN) server.
 
-No mod runs on the Minecraft server. This file is the source of truth for the
-interface between the two: whoever changes something here must change both sides.
+The two sides talk over HTTP only, never over the game connection: the mod is
+optional on both sides (a client with it can join a server without it and the
+other way round). This file is the source of truth for the interface between
+them: whoever changes something here must change both sides.
 
 Everything is written in English (code, comments, logs, docs, default texts).
 Italian is shipped as a translation (`it_it` in the mod, browser language on the web).
@@ -48,6 +56,7 @@ A fitting HTTP status and this body:
 | 415 | `unsupported_media` | Not a valid PNG |
 | 429 | `rate_limited` | Too many uploads per player, or too many authentication requests per IP address (`Retry-After` header) |
 | 502 | `session_unavailable` | Mojang's session server is not answering: retry later |
+| 503 | `unavailable` | The service is overloaded or stopping (`Retry-After` header): retry later |
 
 An invalid or expired token gives 401 even where authentication is optional (so
 the mod redoes the handshake); the exception is `/media/`, where it counts as
@@ -102,7 +111,7 @@ The same handshake as an `online-mode` Minecraft server, with no password.
 The mod keeps the token in memory and on disk (a file in the config folder, not
 in the `.toml`), and on a 401 redoes the handshake once and repeats the request.
 
-**Development mode.** With `SCRAPBOOK_AUTH_INSECURE=1` step 3 does not call
+**Development mode.** With `authInsecure = true` step 3 does not call
 Mojang and accepts any name, with Minecraft's offline UUID
 (`UUID.nameUUIDFromBytes("OfflinePlayer:<name>")`). It exists for development
 clients, which have no Mojang session. Off by default; when it is on the service
@@ -130,8 +139,8 @@ on to step 3: against a normal service it will get a 401.
   },
   "urls": {
     "thumbPng": "/media/k3v9x2m4q7tz/thumb.png",
-    "thumbWebp": "/media/k3v9x2m4q7tz/thumb.webp",
-    "viewWebp": "/media/k3v9x2m4q7tz/view.webp",
+    "thumbJpeg": "/media/k3v9x2m4q7tz/thumb.jpg",
+    "viewJpeg": "/media/k3v9x2m4q7tz/view.jpg",
     "original": "/media/k3v9x2m4q7tz/original.png"
   }
 }
@@ -142,7 +151,9 @@ on to step 3: against a normal service it will get a 401.
   (Minecraft formatting codes) and rejects control characters.
 - `world`: `null` for old screenshots uploaded from the folder; `biome` may be
   missing. `owner.name` is the last name the service has seen.
-- `urls`: paths relative to `<base>`.
+- `urls`: paths relative to `<base>`. Until version 1.0 of the mod the web
+  variants were WebP (`thumbWebp`, `viewWebp`); they are JPEG now, because the
+  JDK has no WebP encoder. The mod only uses `thumbPng` and `original`.
 
 ## Endpoints
 
@@ -183,7 +194,10 @@ identical file (same SHA-256) it answers **200** with the existing `Screenshot`,
 unchanged: re-uploading the old screenshots folder creates no duplicates.
 
 The service checks that it really is a decodable PNG, reads its size and builds
-the variants (see Media) before answering.
+the variants (see Media) before answering. The image size is read from the PNG
+header and checked (at most 40 million pixels) before anything is decoded, and
+every chunk checksum is verified; images are processed one at a time on a
+single low-priority thread.
 
 ### `GET /api/v1/screenshots` (authentication optional)
 
@@ -240,9 +254,15 @@ next to the player's name; the mod uses the game's own skin rendering.
 | Variant | Content | Used by |
 |---|---|---|
 | `thumb.png` | PNG, fitted in 384×216, aspect ratio kept | mod (grid) |
-| `thumb.webp` | same, WebP | web |
-| `view.webp` | WebP fitted in 1920×1080 | web |
+| `thumb.jpg` | same, JPEG (quality 80) | web |
+| `view.jpg` | JPEG (quality 85) fitted in 1920×1080 | web |
 | `original.png` | the uploaded file, byte for byte | mod (full screen), download |
+
+Variants are never enlarged; downscaling is an area average. Screenshots
+migrated from the Python service come with WebP variants only: the service
+builds the missing JPEG ones in the background when it starts (and deletes the
+old `.webp` files), and builds a variant on the spot when it is requested
+before that.
 
 - Public screenshot: no authentication. Private: the owner's token, otherwise 404.
 - Public: `Cache-Control: public, max-age=300` plus an `ETag` (conditional
@@ -257,33 +277,80 @@ next to the player's name; the mod uses the game's own skin rendering.
 API: grid of public screenshots, newest first, filter by player, large view with
 author, date, dimension and coordinates, link to the original, progressive
 loading. Read-only. Texts in English, with an Italian translation chosen from
-the browser language. The page title comes from `SCRAPBOOK_TITLE`.
+the browser language. The page title comes from the `title` setting. The files
+ship in the jar under `scrapbook-web/` (outside `assets/`, so the client's
+resource manager never sees them) and are served at `/` and `/static/`.
 
 ## Service limits and configuration
 
-Environment variables:
+The service reads `config/scrapbook-server.toml` on the dedicated server (a
+NeoForge configuration file of type COMMON, registered only on a dedicated
+server, so clients never create it; it is read when the server has started, so
+a change needs a server restart):
 
-| Variable | Default | Meaning |
+| Key | Default | Meaning |
 |---|---|---|
-| `SCRAPBOOK_DATA_DIR` | `/data` | Storage: `db.sqlite3` and `media/` |
-| `SCRAPBOOK_TITLE` | `Scrapbook` | Title shown by the web gallery |
-| `SCRAPBOOK_USERCACHE` | empty | Path of the Minecraft server's `usercache.json` (mounted read-only). If set, only players listed there can authenticate; re-read when it changes. If empty, anyone with a Minecraft account |
-| `SCRAPBOOK_ADMIN_UUIDS` | empty | Comma separated UUIDs that may delete any screenshot |
-| `SCRAPBOOK_MAX_UPLOAD_MB` | `25` | Largest file |
-| `SCRAPBOOK_QUOTA_MB` | `5120` | Space per player (sum of the originals) |
-| `SCRAPBOOK_RATE_PER_MINUTE` | `30` | Uploads per minute per player |
-| `SCRAPBOOK_AUTH_RATE_PER_MINUTE` | `20` | Authentication requests (challenge and verify together) per minute per client IP address |
-| `SCRAPBOOK_TOKEN_DAYS` | `30` | Token lifetime |
-| `SCRAPBOOK_SESSION_URL` | `https://sessionserver.mojang.com` | Session server base (tests use a fake one) |
-| `SCRAPBOOK_AUTH_INSECURE` | `0` | Development mode, see Authentication |
+| `enabled` | `true` | Run the service with the Minecraft server |
+| `port` | `8102` | TCP port of the HTTP service |
+| `bindAddress` | `0.0.0.0` | Address to listen on (`127.0.0.1` when the reverse proxy runs on the same machine) |
+| `dataDir` | `scrapbook` | Storage folder, relative to the server folder unless absolute: `store/` and `media/` |
+| `title` | `Scrapbook` | Title shown by the web gallery |
+| `restrictToKnownPlayers` | `true` | Only players listed in `usercache.json` (or who authenticated before) can authenticate; re-read when it changes. `false`: anyone with a Minecraft account |
+| `usercache` | empty | The `usercache.json` to read; empty means the server's own |
+| `adminUuids` | `[]` | UUIDs that may delete any screenshot |
+| `maxUploadMb` | `25` | Largest file |
+| `quotaMb` | `5120` | Space per player (sum of the originals) |
+| `ratePerMinute` | `30` | Uploads per minute per player |
+| `authRatePerMinute` | `20` | Authentication requests (challenge and verify together) per minute per client IP address |
+| `tokenDays` | `30` | Token lifetime |
+| `trustedProxies` | `["127.0.0.1", "::1"]` | Addresses or CIDR ranges of reverse proxies whose `X-Forwarded-For` is trusted |
+| `publicUrl` | empty | External address of the gallery, for integrations (e.g. map markers) |
+| `blueMapUrl` | empty | External address of BlueMap (reserved) |
+| `sessionUrl` | `https://sessionserver.mojang.com` | Session server base (tests use a fake one) |
+| `authInsecure` | `false` | Development mode, see Authentication |
 
 The client IP address is taken from `X-Forwarded-For` only when the request
-comes from a trusted proxy (uvicorn's `FORWARDED_ALLOW_IPS`, default loopback
-only; set it to the reverse proxy's address).
+comes from a trusted proxy: the right-most address in the header that is not
+itself a trusted proxy. The service speaks plain HTTP; since the mod requires
+`https://`, it always sits behind a TLS reverse proxy in production.
 
-Storage sits behind an interface (`save`, `open`, `delete` by key) with a
-filesystem implementation only: S3 can be added later without touching the rest.
-Tokens are kept in the database as hashes only.
+The environment variables of the Python service are gone (`SCRAPBOOK_DATA_DIR`,
+`SCRAPBOOK_TITLE`, `SCRAPBOOK_USERCACHE`, `SCRAPBOOK_ADMIN_UUIDS`,
+`SCRAPBOOK_MAX_UPLOAD_MB`, `SCRAPBOOK_QUOTA_MB`, `SCRAPBOOK_RATE_PER_MINUTE`,
+`SCRAPBOOK_AUTH_RATE_PER_MINUTE`, `SCRAPBOOK_TOKEN_DAYS`,
+`SCRAPBOOK_SESSION_URL`, `SCRAPBOOK_AUTH_INSECURE`, and uvicorn's
+`FORWARDED_ALLOW_IPS`): each has the key of the same meaning above.
+
+Every request body is capped at 64 KiB, except the screenshot upload, which has
+its own limit; both are enforced while the body is read. Uploads are streamed
+to a temporary file in the data folder, never held in memory.
+
+**Storage.** Metadata lives in JSON files under `store/` (`players.json`,
+`tokens.json`, `avatars.json`, one `screenshots/<id>.json` per screenshot),
+loaded into memory at startup and rewritten atomically (temporary file, flush,
+rename) on every change, so a crash never leaves a broken file. Media files sit
+behind an interface (`save`, `open`, `delete` by key) with a filesystem
+implementation only (`media/<id>/<variant>`, avatars in `media/avatars/`): S3
+can be added later without touching the rest. Tokens are stored as SHA-256
+hashes only. `tools/migrate_from_python_service.py` converts the data folder of
+the old Python service (its `db.sqlite3`), keeping players, screenshots, tokens
+and avatar records; the service refuses to start on a folder that still has
+only the old database.
+
+**Threads.** Nothing runs on the Minecraft server thread: the service starts
+after the server has started, on its own threads (daemon, below normal
+priority): a small HTTP pool with a bounded queue (when it is full the request
+gets 503), one image thread at minimum priority, two threads for avatar
+fetches, one for integration events. It stops when the server stops, within a
+few seconds at most.
+
+**Integration hooks** (for server-side integrations such as map markers):
+`ScrapbookServer.addListener(ScreenshotListener)` is notified, on a dedicated
+service thread, when a screenshot becomes public, stops being public, is
+deleted, or a public one changes caption;
+`ScrapbookServer.publicScreenshotsWithWorld()` lists the public screenshots
+that have `world` data. The running service is
+`ScrapbookServerMod.service()`.
 
 ## Mod behaviour
 
@@ -309,7 +376,7 @@ Tokens are kept in the database as hashes only.
   the "Mine" tab the button "Upload old screenshots" that sends the content of
   the `screenshots/` folder.
 - **Style:** vanilla widgets and sprites, so it follows resource packs.
-- **Client configuration** (`config/scrapbook-client.toml`): `baseUrl` (default
+- **Client configuration** (`config/scrapbook-client.toml`, created on clients only): `baseUrl` (default
   empty), `serverAddresses` (list of Minecraft server host names or addresses,
   default empty; compared case-insensitively, port ignored), `autoUpload`
   (default `true`), `shareByDefault` (default `false`: new screenshots start
