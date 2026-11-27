@@ -23,6 +23,7 @@ import tech.serod.scrapbook.api.model.PlayerRef;
 import tech.serod.scrapbook.api.model.Screenshot;
 import tech.serod.scrapbook.api.model.WorldInfo;
 import tech.serod.scrapbook.client.ScrapbookServices;
+import tech.serod.scrapbook.client.XaeroWaypoints;
 
 /**
  * Full screen view: original image fitted to the window, author, date, dimension and
@@ -146,6 +147,10 @@ final class ViewerScreen extends Screen implements GalleryUi {
             delete.active = !busy;
             buttons.add(delete);
         }
+        if (s.world() != null && s.world().dimension() != null && XaeroWaypoints.isAvailable()) {
+            buttons.add(Button.builder(Component.translatable("scrapbook.viewer.add_waypoint"), b -> addWaypoint())
+                    .tooltip(Tooltip.create(Component.translatable("scrapbook.viewer.add_waypoint.tooltip"))).build());
+        }
         buttons.add(Button.builder(CommonComponents.GUI_BACK, b -> onClose()).build());
         int bw = Math.min(120, (width - 16 - 6 * (buttons.size() - 1)) / buttons.size());
         int total = bw * buttons.size() + 6 * (buttons.size() - 1);
@@ -210,6 +215,38 @@ final class ViewerScreen extends Screen implements GalleryUi {
                 rebuildWidgets();
             }
         });
+    }
+
+    /** Adds a Xaero waypoint at the screenshot's position; on the main thread, as Xaero requires. */
+    private void addWaypoint() {
+        Screenshot s = current();
+        if (s == null || s.world() == null) {
+            return;
+        }
+        WorldInfo world = s.world();
+        String caption = Texts.caption(s.caption());
+        String name = !caption.isEmpty() ? caption
+                : s.owner() != null && s.owner().name() != null
+                ? Component.translatable("scrapbook.waypoint.name", s.owner().name()).getString()
+                : Component.translatable("scrapbook.waypoint.name.date", Texts.dateTime(s.takenAt())).getString();
+        ScrapbookServices services = ScrapbookServices.get();
+        XaeroWaypoints.Result result = XaeroWaypoints.add(world, name);
+        switch (result) {
+            case ADDED -> services.notifier().actionToast(Component.translatable("scrapbook.toast.waypoint_added"),
+                    Component.translatable("scrapbook.toast.waypoint_added.detail", name));
+            case ALREADY_ADDED -> services.notifier().actionToast(
+                    Component.translatable("scrapbook.toast.waypoint_exists"), Component.literal(name));
+            case NO_SESSION -> services.notifier().actionToast(Component.translatable("scrapbook.toast.waypoint_failed"),
+                    Component.translatable("scrapbook.toast.waypoint_no_world"));
+            case DIMENSION_UNKNOWN, FAILED -> {
+                // Never put it in the wrong dimension: say so and give the coordinates instead.
+                services.notifier().actionToast(Component.translatable("scrapbook.toast.waypoint_failed"),
+                        Component.translatable(result == XaeroWaypoints.Result.DIMENSION_UNKNOWN
+                                ? "scrapbook.toast.waypoint_dimension" : "scrapbook.toast.waypoint_error"));
+                services.notifier().showPosition(Component.translatable("scrapbook.chat.position", name),
+                        world.x(), world.y(), world.z());
+            }
+        }
     }
 
     private void confirmDelete() {

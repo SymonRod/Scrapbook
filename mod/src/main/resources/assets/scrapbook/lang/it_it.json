@@ -93,5 +93,19 @@
   "scrapbook.error.rate_limited": "Troppi caricamenti, riprovo tra poco.",
   "scrapbook.error.session_unavailable": "I server di Mojang non rispondono, riprovo più tardi.",
   "sidebar_button.scrapbook.gallery": "Scrapbook",
-  "sidebar_button.scrapbook.gallery.tooltip": "Apri la galleria degli screenshot"
+  "sidebar_button.scrapbook.gallery.tooltip": "Apri la galleria degli screenshot",
+  "scrapbook.viewer.add_waypoint": "Aggiungi waypoint",
+  "scrapbook.viewer.add_waypoint.tooltip": "Aggiunge un waypoint di Xaero's Minimap nel punto in cui è stato scattato questo screenshot.",
+  "scrapbook.waypoint.name": "Screenshot di %s",
+  "scrapbook.waypoint.name.date": "Screenshot del %s",
+  "scrapbook.toast.waypoint_added": "Waypoint aggiunto",
+  "scrapbook.toast.waypoint_added.detail": "%s",
+  "scrapbook.toast.waypoint_exists": "Waypoint già aggiunto",
+  "scrapbook.toast.waypoint_failed": "Waypoint non aggiunto",
+  "scrapbook.toast.waypoint_no_world": "Entra prima in un mondo.",
+  "scrapbook.toast.waypoint_dimension": "Xaero non conosce ancora quella dimensione su questo server: visitala una volta. La posizione è in chat.",
+  "scrapbook.toast.waypoint_error": "Xaero's Minimap non l'ha accettato. La posizione è in chat.",
+  "scrapbook.chat.position": "Posizione di \"%s\"",
+  "scrapbook.chat.copy": "Copia",
+  "scrapbook.chat.copy.hover": "Copia le coordinate negli appunti"
 }

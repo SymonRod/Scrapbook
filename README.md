@@ -57,8 +57,11 @@ Not done yet, roughly in order:
 
 - [ ] **BlueMap markers**: public screenshots as markers on the web map, at the
       place where they were taken, with thumbnail and author.
-- [ ] **Xaero waypoints**: a button in the gallery that adds a waypoint at the
-      place of a screenshot, or shares it in chat.
+- [x] **Xaero waypoints**: an "Add waypoint" button in the full-screen viewer
+      creates a Xaero's Minimap waypoint at the place of a screenshot, in its
+      dimension (only if Xaero already knows that dimension on the server;
+      otherwise the position goes to the chat, with a copy button). Optional
+      dependency, built against Xaero's Minimap 26.5.0.
 - [ ] **"Take me there"**: teleport to the place of a screenshot with a
       configurable command.
 - [ ] **Chat announcement** on the Minecraft server (over RCON) when someone
