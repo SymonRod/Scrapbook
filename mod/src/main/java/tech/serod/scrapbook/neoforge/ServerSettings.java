@@ -60,7 +60,8 @@ final class ServerSettings {
             .comment("External address of the gallery, e.g. https://scrapbook.example.com (used by integrations).")
             .define("publicUrl", "");
     static final ModConfigSpec.ConfigValue<String> BLUEMAP_URL = B
-            .comment("External address of BlueMap, if any (reserved for map links).")
+            .comment("External address of BlueMap, e.g. https://map.example.com. The web gallery then offers",
+                    "\"Show on map\" for screenshots with a position.")
             .define("blueMapUrl", "");
     static final ModConfigSpec.ConfigValue<String> SESSION_URL = B
             .comment("Minecraft session server. Change it only for testing.")
@@ -68,6 +69,17 @@ final class ServerSettings {
     static final ModConfigSpec.BooleanValue AUTH_INSECURE = B
             .comment("DEVELOPMENT ONLY: accept any player name without asking Mojang. Never in production.")
             .define("authInsecure", false);
+
+    static final ModConfigSpec.BooleanValue BLUEMAP_ENABLED = B
+            .comment("BlueMap integration (only if BlueMap is installed): public screenshots with a position",
+                    "become markers on its maps. Without publicUrl the markers have no pictures.")
+            .define("blueMapMarkers", true);
+    static final ModConfigSpec.ConfigValue<String> BLUEMAP_LABEL = B
+            .comment("Name of the marker set in the BlueMap menu.")
+            .define("blueMapMarkerSetLabel", "Scrapbook");
+    static final ModConfigSpec.BooleanValue BLUEMAP_DEFAULT_HIDDEN = B
+            .comment("The marker set starts switched off in the BlueMap menu (players can turn it on).")
+            .define("blueMapMarkersDefaultHidden", false);
 
     static final ModConfigSpec SPEC = B.build();
 

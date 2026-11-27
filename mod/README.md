@@ -29,8 +29,8 @@ src/main/java/tech/serod/scrapbook/
                             HTTP, JSON, handshake, token, upload queue, disk cache
   client/                   configuration, key, commands, screenshot event, notifications
   client/ui/                screens: gallery (tabs and grid) and full screen viewer
-  neoforge/                 server entry point (@Mod, dist = DEDICATED_SERVER) and
-                            config/scrapbook-server.toml
+  neoforge/                 server entry point (@Mod, dist = DEDICATED_SERVER),
+                            config/scrapbook-server.toml, optional BlueMap integration
   server/                   the service, without Minecraft classes (JDK, Gson, SLF4J only):
                             HTTP routes, JSON store, images, avatars, authentication
 src/main/resources/scrapbook-web/   web gallery (HTML, CSS, JS, no build step)
@@ -118,7 +118,10 @@ authRatePerMinute = 20          # sign-in requests per client IP address
 tokenDays = 30
 trustedProxies = ["127.0.0.1", "::1"]   # proxies whose X-Forwarded-For is trusted
 publicUrl = ""                  # e.g. "https://scrapbook.example.com", for integrations
-blueMapUrl = ""                 # reserved for map links
+blueMapUrl = ""                 # e.g. "https://map.example.com": "Show on map" link in the gallery
+blueMapMarkers = true           # BlueMap installed: public screenshots become map markers
+blueMapMarkerSetLabel = "Scrapbook"     # name of the marker set in the BlueMap menu
+blueMapMarkersDefaultHidden = false     # marker set starts switched off in the BlueMap menu
 sessionUrl = "https://sessionserver.mojang.com"
 authInsecure = false            # DEVELOPMENT ONLY: no Mojang check, any name accepted
 ```
@@ -200,12 +203,38 @@ Older versions used a separate Python service with a `db.sqlite3`. To move its d
 The service refuses to start on a folder that has a `db.sqlite3` but no `store/`, so the
 old data is never shadowed by an empty store.
 
+### BlueMap
+
+With [BlueMap](https://bluemap.bluecolored.de/) 5.x for NeoForge in the same `mods/` folder,
+every public screenshot with a position becomes a marker on the map of its dimension, in a
+marker set called "Scrapbook" (switchable in the map menu). Clicking a marker shows the
+thumbnail, caption, author and date, with links to the full image and the gallery.
+Nothing to install besides BlueMap itself; there is no other dependency, and Scrapbook
+works the same without it.
+
+- Set `publicUrl` to the gallery's external address: the popups load their pictures from
+  there. Without it the markers still appear, but as text only (one warning at startup).
+- Set `blueMapUrl` to BlueMap's external address to get a "Show on map" link in the
+  gallery's large view of screenshots with a position.
+- The markers are in BlueMap's live data, so they do not need the map to be rendered, and
+  they follow publishing, unpublishing, deleting and caption changes within about 10
+  seconds (BlueMap caches its live data). `/bluemap reload` and starting the two mods in
+  either order are handled.
+- The map page loads thumbnails from the gallery's address; the service allows this for
+  public media only (`Cross-Origin-Resource-Policy: cross-origin`), private media stays
+  protected.
+- `blueMapMarkers = false` turns the integration off.
+
+For development the API is a compile-only dependency (`de.bluecolored:bluemap-api:2.7.8`
+from `https://repo.bluecolored.de/releases`); BlueMap supplies the classes at runtime.
+
 ### Integrations
 
 Server-side code (for example a BlueMap add-on) can use
 `ScrapbookServerMod.service()` to get the running `ScrapbookServer`, then
 `addListener(ScreenshotListener)` (published, unpublished, deleted, caption changed,
 called on a service thread, never the server thread) and `publicScreenshotsWithWorld()`.
+The BlueMap integration above is built on exactly these.
 
 ## Trying it locally
 

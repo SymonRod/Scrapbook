@@ -42,10 +42,13 @@ class PrivacyPermissionsTest extends TestEnv {
                 Resp r = get("/media/" + id + "/" + v, headers);
                 assertEquals(404, r.status(), v);
                 assertEquals("not_found", r.errorCode());
+                assertEquals("same-origin", r.header("Cross-Origin-Resource-Policy"));
             }
             Resp r = get("/media/" + id + "/" + v, bearer(owner));
             assertEquals(200, r.status());
             assertEquals("private, no-store", r.header("Cache-Control"));
+            // Private media must never be embeddable by other sites.
+            assertEquals("same-origin", r.header("Cross-Origin-Resource-Policy"), v);
         }
     }
 
@@ -64,7 +67,17 @@ class PrivacyPermissionsTest extends TestEnv {
             assertEquals("public, max-age=300", r.header("Cache-Control"));
             assertNotNull(r.header("ETag"));
             assertEquals("nosniff", r.header("X-Content-Type-Options"));
+            // Public media may be embedded by other origins (map pages show the thumbnails).
+            assertEquals("cross-origin", r.header("Cross-Origin-Resource-Policy"), e.getKey());
+            Resp again = get("/media/" + id + "/" + e.getKey(), "If-None-Match", r.header("ETag"));
+            assertEquals(304, again.status());
+            assertEquals("cross-origin", again.header("Cross-Origin-Resource-Policy"));
         }
+        // Everything else stays same-origin: the API, the page and the errors.
+        assertEquals("same-origin", get("/api/v1/health").header("Cross-Origin-Resource-Policy"));
+        assertEquals("same-origin", get("/api/v1/screenshots/" + id).header("Cross-Origin-Resource-Policy"));
+        assertEquals("same-origin", get("/").header("Cross-Origin-Resource-Policy"));
+        assertEquals("same-origin", get("/media/" + id + "/nope.png").header("Cross-Origin-Resource-Policy"));
         assertArrayEquals(png, get("/media/" + id + "/original.png").body());
         assertEquals("inline; filename=\"" + id + ".png\"", get("/media/" + id + "/original.png").header("Content-Disposition"));
     }

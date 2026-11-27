@@ -247,6 +247,21 @@ endpoint always answers 200 with an image for a well-formed UUID, known or not
 this service. `Cache-Control: public, max-age=3600`. Used by the web gallery
 next to the player's name; the mod uses the game's own skin rendering.
 
+### `GET /api/v1/integrations` (no authentication)
+Where the web gallery can send the reader, for its "Show on map" link:
+
+```json
+{"blueMap": {"url": "https://map.example.com",
+             "maps": {"minecraft:overworld": "world", "minecraft:the_nether": "world_the_nether"}}}
+```
+
+`blueMap` is `null` unless `blueMapUrl` is set (and is an `http://` or `https://`
+address). `maps` is BlueMap's map id for each dimension; the service knows it only while
+BlueMap is loaded, so it is empty before BlueMap has started and after it was
+disabled, and the gallery shows no link for a dimension that is not listed. If several
+BlueMap maps show the same dimension, the first one BlueMap lists is used. `Cache-Control:
+public, max-age=30`.
+
 ## Media
 
 `GET /media/{id}/{variant}`:
@@ -270,13 +285,18 @@ before that.
   can: a short lifetime keeps a screenshot made private or deleted from being
   served by caches for long. Private: `Cache-Control: private, no-store`.
 - The mod uses PNG because Minecraft's `NativeImage` reads nothing else.
+- `Cross-Origin-Resource-Policy`: every response of the service carries `same-origin`,
+  except the media of a **public** screenshot (200 and 304), which carries
+  `cross-origin` so that other sites can embed it: the BlueMap page shows the thumbnails in
+  its marker popups. Private media (and every 404) stays `same-origin`.
 
 ## Web gallery
 
 `GET /` serves a single page (static files of the service) that uses the same
 API: grid of public screenshots, newest first, filter by player, large view with
 author, date, dimension and coordinates, link to the original, progressive
-loading. Read-only. Texts in English, with an Italian translation chosen from
+loading. When `blueMapUrl` is set and BlueMap knows the dimension of a screenshot
+(`/api/v1/integrations`), the large view also has a "Show on map" link (see BlueMap). Read-only. Texts in English, with an Italian translation chosen from
 the browser language. The page title comes from the `title` setting. The files
 ship in the jar under `scrapbook-web/` (outside `assets/`, so the client's
 resource manager never sees them) and are served at `/` and `/static/`.
@@ -305,7 +325,10 @@ a change needs a server restart):
 | `tokenDays` | `30` | Token lifetime |
 | `trustedProxies` | `["127.0.0.1", "::1"]` | Addresses or CIDR ranges of reverse proxies whose `X-Forwarded-For` is trusted |
 | `publicUrl` | empty | External address of the gallery, for integrations (e.g. map markers) |
-| `blueMapUrl` | empty | External address of BlueMap (reserved) |
+| `blueMapUrl` | empty | External address of BlueMap, for the gallery's "Show on map" link |
+| `blueMapMarkers` | `true` | BlueMap integration: markers for public screenshots (only if BlueMap is installed) |
+| `blueMapMarkerSetLabel` | `Scrapbook` | Name of the marker set in the BlueMap menu |
+| `blueMapMarkersDefaultHidden` | `false` | The marker set starts switched off in the BlueMap menu |
 | `sessionUrl` | `https://sessionserver.mojang.com` | Session server base (tests use a fake one) |
 | `authInsecure` | `false` | Development mode, see Authentication |
 
@@ -350,7 +373,47 @@ service thread, when a screenshot becomes public, stops being public, is
 deleted, or a public one changes caption;
 `ScrapbookServer.publicScreenshotsWithWorld()` lists the public screenshots
 that have `world` data. The running service is
-`ScrapbookServerMod.service()`.
+`ScrapbookServerMod.service()`. `ScrapbookServer.setBlueMapMaps(...)` is how the BlueMap
+integration tells the service which map shows which dimension (see BlueMap).
+
+## BlueMap
+
+Optional integration on the dedicated server (`neoforge/BlueMapIntegration`; the only
+class that touches BlueMap types, loaded only when `ModList.isLoaded("bluemap")`, declared
+as an optional dependency of the server side). Built against BlueMapAPI 2.7.x (the API
+of BlueMap 5.x), compile time only. If the BlueMap classes cannot be linked it logs one
+line and the markers are off; Scrapbook is unaffected. `blueMapMarkers = false` switches
+it off.
+
+**Markers.** On every BlueMap map whose world shows the dimension of a screenshot
+(BlueMap's world id is `<save folder>#<dimension id>`) there is a marker set `scrapbook`
+(label `blueMapMarkerSetLabel`, toggleable in the map menu) with one POI marker per
+public screenshot that has `world` data, at its x, y, z, with the screenshot id as marker
+id. Markers do not depend on rendering: they are served with BlueMap's live data
+(`/maps/<map id>/live/markers.json`), which BlueMap caches for about 10 seconds, so a
+change shows up on the map within that time. The set is rebuilt from
+`publicScreenshotsWithWorld()` whenever BlueMap enables (start, `/bluemap reload`), and kept
+in step through the listener while it runs (published, unpublished, deleted, caption
+changed). Either mod may start first: `BlueMapAPI.onEnable` calls back at once if BlueMap
+is already running.
+
+**Popup** (the marker's `detail`, HTML, all user text escaped): the thumbnail
+(`<publicUrl>/media/<id>/thumb.jpg`) linked to the full image (`view.jpg`), the caption in
+bold, "by <author> · <date> UTC", and links "Full image" and "Open in the gallery"
+(`<publicUrl>/#<id>`). The marker label is the caption, or "Screenshot by <author>"
+(60 characters at most, no angle brackets). The popup texts are English.
+
+**Without `publicUrl`** (empty or not `http(s)`) the map page cannot reach the images:
+the popups are text only (caption, author, date), without picture or links, and one
+warning is logged at startup.
+
+**"Show on map" link** in the gallery's large view:
+`<blueMapUrl>/#<map id>:<x>:<y>:<z>:60:0:0.8:0:0:perspective` (BlueMap 5's address format
+`#map:x:y:z:distance:rotation:angle:tilt:ortho:mode`; x, y and z rounded to one decimal),
+with the map id for the dimension from `/api/v1/integrations`. No link when the dimension
+has no map, BlueMap is not loaded, `blueMapUrl` is not set, or the map id contains
+characters other than letters, digits, `_`, `.` and `-` (BlueMap does not decode the
+address).
 
 ## Mod behaviour
 
@@ -390,5 +453,5 @@ that have `world` data. The running service is
 
 ## Later (not in this version)
 
-Chat announcement over RCON when someone publishes, BlueMap markers and "take
-me there" from the gallery. The `world` data is already stored for this.
+Chat announcement over RCON when someone publishes, and "take me there" from the
+gallery. The `world` data is already stored for this.

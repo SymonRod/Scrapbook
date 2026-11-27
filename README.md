@@ -55,8 +55,10 @@ Whoever runs the service can read everything stored on it.
 
 Not done yet, roughly in order:
 
-- [ ] **BlueMap markers**: public screenshots as markers on the web map, at the
-      place where they were taken, with thumbnail and author.
+- [x] **BlueMap markers**: public screenshots as markers on the BlueMap web map,
+      at the place where they were taken, with thumbnail, caption, author and
+      date; the gallery's large view has a "Show on map" link. Optional
+      dependency on the server (BlueMap 5.x).
 - [x] **Xaero waypoints**: an "Add waypoint" button in the full-screen viewer
       creates a Xaero's Minimap waypoint at the place of a screenshot, in its
       dimension (only if Xaero already knows that dimension on the server;

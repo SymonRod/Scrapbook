@@ -31,6 +31,7 @@
       close: "Close",
       openOriginal: "Open original",
       downloadPng: "Download PNG",
+      showOnMap: "Show on map",
       size: "Size",
       fileSize: "File size",
       dimension: "Dimension",
@@ -64,6 +65,7 @@
       close: "Chiudi",
       openOriginal: "Apri l'originale",
       downloadPng: "Scarica PNG",
+      showOnMap: "Mostra sulla mappa",
       size: "Dimensioni",
       fileSize: "Peso",
       dimension: "Mondo",
@@ -184,6 +186,42 @@
       throw err;
     }
     return res.json();
+  }
+
+  // --- BlueMap link ----------------------------------------------------------------
+  // /integrations says where BlueMap is and which map id shows which dimension (empty while
+  // BlueMap is not loaded). Re-read at most once a minute, when a screenshot is opened.
+
+  let blueMap = null;
+  let blueMapAt = 0;
+  let blueMapPending = null;
+
+  function refreshIntegrations() {
+    if (blueMapPending) return blueMapPending;
+    if (Date.now() - blueMapAt < 60000) return Promise.resolve();
+    blueMapPending = getJSON("/integrations")
+      .then((d) => { blueMap = d.blueMap || null; })
+      .catch(() => { blueMap = null; })
+      .then(() => { blueMapAt = Date.now(); blueMapPending = null; });
+    return blueMapPending;
+  }
+
+  // BlueMap 5 address: #<map id>:<x>:<y>:<z>:<distance>:<rotation>:<angle>:<tilt>:<ortho>:<mode>
+  function blueMapLink(world) {
+    if (!world || !blueMap || !/^https?:\/\//i.test(blueMap.url || "")) return null;
+    const map = blueMap.maps && blueMap.maps[world.dimension];
+    // BlueMap does not decode the address, so an id with special characters cannot be linked.
+    if (!map || !/^[A-Za-z0-9_.-]+$/.test(map)) return null;
+    const r = (v) => Math.round(v * 10) / 10;
+    const hash = [map, r(world.x), r(world.y), r(world.z), 60, 0, 0.8, 0, 0, "perspective"].join(":");
+    return blueMap.url.replace(/\/+$/, "") + "/#" + hash;
+  }
+
+  function updateMapLink(s) {
+    const a = $("viewer-map");
+    const href = blueMapLink(s.world);
+    a.hidden = !href;
+    if (href) a.href = href;
   }
 
   // --- filters --------------------------------------------------------------------
@@ -401,6 +439,8 @@
     add(t("uploaded"), dateFmt.format(new Date(s.uploadedAt)));
 
     $("viewer-original").href = s.urls.original;
+    updateMapLink(s);
+    refreshIntegrations().then(() => { if (currentItem() === s || standalone === s) updateMapLink(s); });
     const dl = $("viewer-download");
     dl.href = s.urls.original;
     dl.download = s.owner.name + "-" + s.takenAt.slice(0, 10) + "-" + s.id + ".png";

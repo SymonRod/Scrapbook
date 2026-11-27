@@ -17,6 +17,7 @@ import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import tech.serod.scrapbook.server.BlueMapOptions;
 import tech.serod.scrapbook.server.ScrapbookServer;
 import tech.serod.scrapbook.server.ServerConfig;
 
@@ -65,11 +66,14 @@ public final class ScrapbookServerMod {
             LOG.error("Scrapbook service not started: invalid {}: {}", ServerSettings.FILE_NAME, e.getMessage());
             return;
         }
+        BlueMapOptions blueMap = new BlueMapOptions(ServerSettings.BLUEMAP_ENABLED.get(),
+                ServerSettings.BLUEMAP_LABEL.get(), ServerSettings.BLUEMAP_DEFAULT_HIDDEN.get());
         ScrapbookServer s = new ScrapbookServer(config);
         service = s;
         starter = new Thread(() -> {
             try {
                 s.start();
+                Integrations.started(s, blueMap);
             } catch (Exception e) {
                 LOG.error("Scrapbook service not started: {}", e.getMessage(), e);
             }
@@ -86,7 +90,10 @@ public final class ScrapbookServerMod {
             return;
         }
         service = null;
-        Thread t = new Thread(() -> s.stop(STOP_DEADLINE), "Scrapbook-Stop");
+        Thread t = new Thread(() -> {
+            Integrations.stopping();
+            s.stop(STOP_DEADLINE);
+        }, "Scrapbook-Stop");
         t.setDaemon(true);
         t.start();
         try {

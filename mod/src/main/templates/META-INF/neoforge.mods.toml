@@ -38,3 +38,12 @@ displayTest="IGNORE_ALL_VERSION"
     versionRange="[26.5.0,)"
     ordering="NONE"
     side="CLIENT"
+
+# Soft dependency: public screenshots become markers on the BlueMap web map. Scrapbook
+# loads and works without it.
+[[dependencies.${mod_id}]]
+    modId="bluemap"
+    type="optional"
+    versionRange="[5.0,)"
+    ordering="NONE"
+    side="SERVER"

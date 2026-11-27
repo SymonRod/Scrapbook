@@ -11,6 +11,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -41,6 +42,7 @@ public final class ScrapbookServer {
     private ThreadPoolExecutor netPool;
     private volatile boolean running;
     private volatile boolean stopped;
+    private volatile Map<String, String> blueMapMaps = Map.of();
 
     public ScrapbookServer(ServerConfig config) {
         this.config = config;
@@ -90,7 +92,7 @@ public final class ScrapbookServer {
         netPool = Threads.pool("Scrapbook-Net", 2, 32, Thread.NORM_PRIORITY - 1, new ThreadPoolExecutor.AbortPolicy());
         variants = new Variants(store, storage, config, imagePool);
         Avatars avatars = new Avatars(store, storage, config, netPool);
-        api = new Api(config, store, storage, avatars, variants, events);
+        api = new Api(config, store, storage, avatars, variants, events, () -> blueMapMaps);
 
         overflowPool = Threads.pool(1, 16, Threads.factory("Scrapbook-HTTP-busy", Thread.NORM_PRIORITY - 1,
                 Api.OverflowThread::new), new ThreadPoolExecutor.AbortPolicy());
@@ -227,6 +229,15 @@ public final class ScrapbookServer {
 
     public void removeListener(ScreenshotListener listener) {
         events.remove(listener);
+    }
+
+    /**
+     * Tells the web gallery which BlueMap map shows which dimension (dimension resource id to
+     * BlueMap map id), for its "Show on map" link. The map integration sets it when BlueMap
+     * is enabled and clears it (empty map) when BlueMap goes away. Any thread.
+     */
+    public void setBlueMapMaps(Map<String, String> mapIdByDimension) {
+        blueMapMaps = Map.copyOf(mapIdByDimension);
     }
 
     /**

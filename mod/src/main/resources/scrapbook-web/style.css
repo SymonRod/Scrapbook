@@ -328,6 +328,7 @@ main { max-width: 1600px; margin: 0 auto; padding: var(--gutter); }
 .button:hover { background: #4b9433; }
 .button-ghost { background: transparent; border-color: var(--line); color: var(--text); box-shadow: none; }
 .button-ghost:hover { background: var(--bg-card); }
+.button[hidden] { display: none; }
 
 /* --- phone ------------------------------------------------------------------- */
 

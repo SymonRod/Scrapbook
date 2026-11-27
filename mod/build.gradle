@@ -18,6 +18,11 @@ repositories {
         forRepository { maven { url = 'https://api.modrinth.com/maven' } }
         filter { includeGroup 'maven.modrinth' }
     }
+    // Compile-time only reference for the optional BlueMap integration (BlueMapAPI).
+    exclusiveContent {
+        forRepository { maven { url = 'https://repo.bluecolored.de/releases' } }
+        filter { includeGroup 'de.bluecolored' }
+    }
 }
 
 base {
@@ -58,6 +63,11 @@ neoForge {
 dependencies {
     // Optional Xaero's Minimap integration: compile only, never bundled or required at runtime.
     compileOnly 'maven.modrinth:xaeros-minimap:neoforge-1.21.1-26.5.0'
+
+    // Optional BlueMap integration: compile only, BlueMap provides these classes at runtime.
+    // 2.7.8 is the published API closest to the one bundled in BlueMap 5.7 (same classes and
+    // method signatures for everything used here).
+    compileOnly 'de.bluecolored:bluemap-api:2.7.8'
 
     // Tests only: the API client and the service (packages api and server) do not depend on
     // Minecraft, so the tests run without the game; they only need Gson and SLF4J, in the

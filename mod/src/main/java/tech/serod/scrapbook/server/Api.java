@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.Headers;
@@ -29,8 +30,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
@@ -74,10 +77,11 @@ final class Api implements HttpHandler {
     private final Events events;
     private final TrustedProxies proxies;
     private final Web web;
+    private final Supplier<Map<String, String>> blueMapMaps;
     private volatile boolean stopping;
 
-    Api(ServerConfig config, Store store, Storage storage, Avatars avatars, Variants variants, Events events)
-            throws IOException {
+    Api(ServerConfig config, Store store, Storage storage, Avatars avatars, Variants variants, Events events,
+            Supplier<Map<String, String>> blueMapMaps) throws IOException {
         this.config = config;
         this.store = store;
         this.storage = storage;
@@ -88,6 +92,7 @@ final class Api implements HttpHandler {
         this.avatars = avatars;
         this.variants = variants;
         this.events = events;
+        this.blueMapMaps = blueMapMaps;
         this.proxies = new TrustedProxies(config.trustedProxies());
         this.web = new Web(config.title());
     }
@@ -170,6 +175,10 @@ final class Api implements HttpHandler {
                 requireMethod(method, "GET");
                 players(ex);
             }
+            case "/api/v1/integrations" -> {
+                requireMethod(method, "GET");
+                integrations(ex);
+            }
             default -> {
                 if ((m = SHOT_PATH.matcher(path)).matches()) {
                     switch (method) {
@@ -211,7 +220,10 @@ final class Api implements HttpHandler {
         h.set("Referrer-Policy", "no-referrer");
         h.set("X-Frame-Options", "DENY");
         h.set("Content-Security-Policy", CSP);
-        h.set("Cross-Origin-Resource-Policy", "same-origin");
+        // Public media sets "cross-origin" before this runs (map pages embed the thumbnails).
+        if (h.getFirst("Cross-Origin-Resource-Policy") == null) {
+            h.set("Cross-Origin-Resource-Policy", "same-origin");
+        }
     }
 
     static void sendBytes(HttpExchange ex, int status, String type, byte[] body) throws IOException {
@@ -584,7 +596,7 @@ final class Api implements HttpHandler {
             Store.Shot last = page.items().get(page.items().size() - 1);
             o.addProperty("nextCursor", Validation.encodeCursor(last.takenAt(), last.id()));
         } else {
-            o.add("nextCursor", com.google.gson.JsonNull.INSTANCE);
+            o.add("nextCursor", JsonNull.INSTANCE);
         }
         sendJson(ex, 200, o);
     }
@@ -896,6 +908,26 @@ final class Api implements HttpHandler {
         }
     }
 
+    // ------------------------------------------------------------------ integrations
+
+    private void integrations(HttpExchange ex) throws IOException {
+        JsonObject root = new JsonObject();
+        String url = config.blueMapUrl();
+        String lower = url.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("http://") || lower.startsWith("https://")) {
+            JsonObject bm = new JsonObject();
+            bm.addProperty("url", url);
+            JsonObject maps = new JsonObject();
+            new TreeMap<>(blueMapMaps.get()).forEach(maps::addProperty);
+            bm.add("maps", maps);
+            root.add("blueMap", bm);
+        } else {
+            root.add("blueMap", JsonNull.INSTANCE);
+        }
+        ex.getResponseHeaders().set("Cache-Control", "public, max-age=30");
+        sendJson(ex, 200, root);
+    }
+
     // ------------------------------------------------------------------ media
 
     private void media(HttpExchange ex, String id, String variant) throws Exception {
@@ -910,6 +942,8 @@ final class Api implements HttpHandler {
         Headers h = ex.getResponseHeaders();
         if (s.isPublic()) {
             h.set("Cache-Control", CACHE_PUBLIC);
+            // Anyone may read public media, and other sites (the BlueMap page) embed it.
+            h.set("Cross-Origin-Resource-Policy", "cross-origin");
         } else {
             // Invalid token = anonymous: a private screenshot always answers 404.
             Store.Player p;
