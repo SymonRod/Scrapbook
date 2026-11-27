@@ -112,7 +112,13 @@ final class Api implements HttpHandler {
 
     @Override
     public void handle(HttpExchange ex) throws IOException {
+        Watchdog.Entry watch = Watchdog.current();
         try {
+            if (watch != null) {
+                // Body and response go through counting streams (see Watchdog).
+                watch.handlerStarted();
+                ex.setStreams(watch.watch(ex.getRequestBody()), watch.watch(ex.getResponseBody()));
+            }
             if (stopping || Thread.currentThread() instanceof OverflowThread) {
                 throw ApiError.unavailable("The service is busy, try again shortly.").header("Connection", "close");
             }
@@ -127,6 +133,9 @@ final class Api implements HttpHandler {
                 sendError(ex, new ApiError(500, "internal_error", "Internal error."));
             }
         } finally {
+            if (watch != null) {
+                watch.finishing();
+            }
             ex.close();
         }
     }
@@ -233,15 +242,20 @@ final class Api implements HttpHandler {
             h.set("Content-Type", type);
         }
         if (status == 304 || status == 204) {
-            ex.sendResponseHeaders(status, -1);
+            sendHeaders(ex, status, -1);
             return;
         }
-        ex.sendResponseHeaders(status, body.length == 0 ? -1 : body.length);
+        sendHeaders(ex, status, body.length == 0 ? -1 : body.length);
         if (body.length > 0) {
             try (OutputStream out = ex.getResponseBody()) {
                 out.write(body);
             }
         }
+    }
+
+    /** sendResponseHeaders, counted by the watchdog as waiting on the client. */
+    static void sendHeaders(HttpExchange ex, int status, long length) throws IOException {
+        Watchdog.io(() -> ex.sendResponseHeaders(status, length));
     }
 
     static void sendJson(HttpExchange ex, int status, JsonElement body) throws IOException {
@@ -257,6 +271,11 @@ final class Api implements HttpHandler {
             root.add("error", err);
             Headers h = ex.getResponseHeaders();
             h.set("Cache-Control", "no-store");
+            // Headers a media route may have set before failing (public media): an error is
+            // never cacheable nor embeddable by other sites.
+            h.remove("ETag");
+            h.remove("Content-Disposition");
+            h.set("Cross-Origin-Resource-Policy", "same-origin");
             e.headers.forEach(h::set);
             sendJson(ex, e.status, root);
         } catch (IOException | RuntimeException ignored) {
@@ -293,12 +312,25 @@ final class Api implements HttpHandler {
         if (n > limit) {
             // Read what the client sends (bounded) so that it really receives the 413
             // instead of a connection reset; beyond the bound the connection is just closed.
-            long budget = jsonRoute ? 4L * 1024 * 1024 : 2 * limit;
+            // Anonymous clients get a small bound: they cannot make us read megabytes.
+            long budget = !jsonRoute ? 2 * limit : authenticated(ex) ? JSON_DRAIN_AUTHENTICATED : 2L * limit;
             if (n <= budget) {
                 drain(ex, n);
             }
             throw ApiError.tooLarge(jsonRoute ? "Request body over the " + (limit / 1024) + " KiB limit."
                     : tooLargeMessage(limit));
+        }
+    }
+
+    /** Drain budget before a 413 on a JSON route for a client with a valid token. */
+    static final long JSON_DRAIN_AUTHENTICATED = 4L * 1024 * 1024;
+
+    /** True if the request carries a valid token (no error either way). */
+    private boolean authenticated(HttpExchange ex) {
+        try {
+            return optionalPlayer(ex) != null;
+        } catch (ApiError e) {
+            return false;
         }
     }
 
@@ -817,8 +849,9 @@ final class Api implements HttpHandler {
                 ch.force(true);
             }
             try {
-                made = variants.run(() -> Images.makeVariants(tmp, config.tmpDir(), config.maxImagePixels()),
-                        IMAGE_TIMEOUT_SECONDS);
+                made = variants.run(
+                        () -> Images.makeVariants(tmp, config.tmpDir(), Images.Limits.upload(config.maxImagePixels())),
+                        IMAGE_TIMEOUT_SECONDS * 1000, Images.Variants::deleteQuietly);
             } catch (Images.InvalidImage e) {
                 throw new ApiError(415, "unsupported_media", "Not a valid PNG: " + e.getMessage() + ".");
             } catch (RejectedExecutionException | TimeoutException e) {
@@ -971,8 +1004,10 @@ final class Api implements HttpHandler {
             }
         }
         if (!storage.exists(key) && Variants.DERIVED.contains(variant)) {
-            // Migrated screenshot whose variant was not rebuilt yet.
-            variants.ensure(id, IMAGE_TIMEOUT_SECONDS);
+            // Migrated screenshot whose variant was not rebuilt yet: wait a little for it.
+            if (!variants.ensure(id, Variants.ON_DEMAND_WAIT_SECONDS) && variants.building(id)) {
+                throw ApiError.unavailable("The image is being prepared, try again shortly.");
+            }
         }
         Path local = storage.localPath(key);
         if (local != null) {
@@ -987,7 +1022,7 @@ final class Api implements HttpHandler {
             try (in) {
                 securityHeaders(h);
                 h.set("Content-Type", type);
-                ex.sendResponseHeaders(200, length == 0 ? -1 : length);
+                sendHeaders(ex, 200, length == 0 ? -1 : length);
                 try (OutputStream out = ex.getResponseBody()) {
                     in.transferTo(out);
                 }
@@ -1003,7 +1038,7 @@ final class Api implements HttpHandler {
         try (in) {
             securityHeaders(h);
             h.set("Content-Type", type);
-            ex.sendResponseHeaders(200, 0);
+            sendHeaders(ex, 200, 0);
             try (OutputStream out = ex.getResponseBody()) {
                 in.transferTo(out);
             }

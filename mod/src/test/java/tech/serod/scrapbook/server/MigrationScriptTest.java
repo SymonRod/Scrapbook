@@ -62,6 +62,13 @@ class MigrationScriptTest extends TestEnv {
         }
     }
 
+    /** Runs a command; returns its exit status and output. */
+    static Object[] runStatus(Path dir, String... cmd) throws Exception {
+        Process p = new ProcessBuilder(cmd).directory(dir.toFile()).redirectErrorStream(true).start();
+        assertTrue(p.waitFor(60, TimeUnit.SECONDS));
+        return new Object[] {p.exitValue(), new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8)};
+    }
+
     static String run(Path dir, String... cmd) throws Exception {
         Process p = new ProcessBuilder(cmd).directory(dir.toFile()).redirectErrorStream(true).start();
         assertTrue(p.waitFor(60, TimeUnit.SECONDS));
@@ -136,5 +143,48 @@ class MigrationScriptTest extends TestEnv {
         }
         assertEquals(200, get("/media/aaaaaaaaaaaaaaaa/view.jpg").status());
         assertFalse(Files.readString(data.resolve("store/tokens.json")).contains("expiredhash"));
+    }
+
+    @Test
+    void forceRefusesToDropScreenshotsCreatedAfterTheMigration() throws Exception {
+        assumeTrue(python(), "python3 not available");
+        Path data = tmp.resolve("data");
+        Files.createDirectories(data.resolve("media/aaaaaaaaaaaaaaaa"));
+        byte[] png = makePng(320, 180);
+        Files.write(data.resolve("media/aaaaaaaaaaaaaaaa/original.png"), png);
+        Path script = tmp.resolve("make_db.py");
+        Files.writeString(script, MAKE_DB);
+        String alice = playerUuid("Alice");
+        run(tmp, "python3", "-I", script.toString(), data.resolve("db.sqlite3").toString(), alice, playerUuid("Bob"),
+                Auth.hashToken(Auth.newToken()), Integer.toString(png.length), Auth.sha256Hex(png));
+        run(tmp, "python3", "-I", SCRIPT.toString(), data.toString());
+
+        // The Java service runs for a while and a new screenshot arrives.
+        start();
+        String newId = upload(login("Alice", alice)).json().get("id").getAsString();
+        server.stop(Duration.ofSeconds(3));
+        Path format = data.resolve("store/format.json");
+
+        Object[] r = runStatus(tmp, "python3", "-I", SCRIPT.toString(), data.toString(), "--force");
+        assertEquals(2, r[0], (String) r[1]);
+        assertTrue(((String) r[1]).contains(newId), (String) r[1]);
+        assertTrue(Files.exists(data.resolve("store/screenshots/" + newId + ".json")), "nothing touched");
+        assertTrue(Files.exists(format));
+
+        // An interrupted re-run leaves no format.json: the service refuses to start on it.
+        Path players = data.resolve("store/players.json");
+        Files.delete(players);
+        Files.createDirectories(players.resolve("blocker"));
+        r = runStatus(tmp, "python3", "-I", SCRIPT.toString(), data.toString(), "--force", "--discard-new-screenshots");
+        assertTrue((int) r[0] != 0, (String) r[1]);
+        assertFalse(Files.exists(format), "format.json removed before anything else");
+        Files.delete(players.resolve("blocker"));
+        Files.delete(players);
+
+        // Explicitly accepted: done, and the new record is gone.
+        String out = run(tmp, "python3", "-I", SCRIPT.toString(), data.toString(), "--force", "--discard-new-screenshots");
+        assertTrue(out.contains("Migrated 2 players, 2 screenshots"), out);
+        assertTrue(Files.exists(format));
+        assertFalse(Files.exists(data.resolve("store/screenshots/" + newId + ".json")));
     }
 }

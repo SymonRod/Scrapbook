@@ -31,19 +31,24 @@ displayTest="IGNORE_ALL_VERSION"
     ordering="NONE"
     side="BOTH"
 
-# Soft dependency: waypoint button in the viewer. Scrapbook loads and works without it.
+# Soft dependencies. FML enforces the version range of an optional dependency whenever
+# that mod is installed (a mismatch stops the game from loading), so the ranges are "*":
+# any version loads, and an incompatible one only switches the integration off (the code
+# catches LinkageError).
+
+# Waypoint button in the viewer. Scrapbook loads and works without it.
 [[dependencies.${mod_id}]]
     modId="xaerominimap"
     type="optional"
-    versionRange="[26.5.0,)"
+    versionRange="*"
     ordering="NONE"
     side="CLIENT"
 
-# Soft dependency: public screenshots become markers on the BlueMap web map. Scrapbook
-# loads and works without it.
+# Public screenshots become markers on the BlueMap web map. Scrapbook loads and works
+# without it.
 [[dependencies.${mod_id}]]
     modId="bluemap"
     type="optional"
-    versionRange="[5.0,)"
+    versionRange="*"
     ordering="NONE"
     side="SERVER"

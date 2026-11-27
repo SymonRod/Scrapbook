@@ -21,6 +21,13 @@ the avatar fetch times survive. Tokens are kept too (they are stored as hashes
 in both services), so players do not even have to sign in again.
 
 Stop the old service before running it. Standard library only (Python 3.8+).
+
+Running it again on a folder that already has a store needs --force, and replaces
+the store with what the database holds. If the Java service has created screenshots
+since the first migration (records that are not in the database), the script lists
+them and refuses: they would be lost. Add --discard-new-screenshots to drop them
+anyway (their media folders are left in place). Players and tokens recorded by the
+Java service since then are replaced too (those players simply sign in again).
 """
 
 from __future__ import annotations
@@ -93,7 +100,7 @@ def iso_now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
-def migrate(data_dir: Path, force: bool) -> int:
+def migrate(data_dir: Path, force: bool, discard_new: bool = False) -> int:
     db_path = data_dir / "db.sqlite3"
     store = data_dir / "store"
     if not db_path.is_file():
@@ -150,6 +157,27 @@ def migrate(data_dir: Path, force: bool) -> int:
     conn.close()
 
     shots_dir = store / "screenshots"
+    if force and shots_dir.is_dir():
+        migrated = {s["id"] for s in shots}
+        newer = sorted(p.stem for p in shots_dir.glob("*.json") if p.stem not in migrated)
+        if newer and not discard_new:
+            print(f"error: {store} holds {len(newer)} screenshots that are not in {db_path.name} "
+                  f"(created by the Java service after the first migration); --force would delete "
+                  f"their records:", file=sys.stderr)
+            for i in newer[:20]:
+                print(f"  {i}", file=sys.stderr)
+            if len(newer) > 20:
+                print(f"  ... and {len(newer) - 20} more", file=sys.stderr)
+            print("Add --discard-new-screenshots to drop them anyway.", file=sys.stderr)
+            return 2
+        if newer:
+            print(f"warning: dropping {len(newer)} screenshot records created after the first migration "
+                  f"(media left in place)", file=sys.stderr)
+    if force and (store / "format.json").exists():
+        # Removed first: until it is written again at the very end, the Java service refuses
+        # to start, so an interrupted re-run is never mistaken for a complete store.
+        (store / "format.json").unlink()
+        fsync_dir(store)
     shots_dir.mkdir(parents=True, exist_ok=True)
     if force:
         for old in shots_dir.glob("*.json"):
@@ -181,8 +209,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("data_dir", type=Path, help="folder with db.sqlite3 and media/")
     parser.add_argument("--force", action="store_true", help="overwrite an existing store/")
+    parser.add_argument("--discard-new-screenshots", action="store_true",
+                        help="with --force: also drop screenshots created by the Java service since the "
+                             "first migration (refused otherwise)")
     args = parser.parse_args()
-    return migrate(args.data_dir, args.force)
+    if args.discard_new_screenshots and not args.force:
+        parser.error("--discard-new-screenshots only makes sense with --force")
+    return migrate(args.data_dir, args.force, args.discard_new_screenshots)
 
 
 if __name__ == "__main__":

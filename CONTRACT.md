@@ -194,10 +194,16 @@ identical file (same SHA-256) it answers **200** with the existing `Screenshot`,
 unchanged: re-uploading the old screenshots folder creates no duplicates.
 
 The service checks that it really is a decodable PNG, reads its size and builds
-the variants (see Media) before answering. The image size is read from the PNG
-header and checked (at most 40 million pixels) before anything is decoded, and
-every chunk checksum is verified; images are processed one at a time on a
-single low-priority thread.
+the variants (see Media) before answering. Before anything is decoded the PNG
+header is checked: at most 40 million pixels, at most 16384 pixels per side, a
+long side at most 8 times the short one, and at most as many bytes to inflate
+as an 8-bit RGBA image of the maximum size (so 16-bit images may have half the
+pixels); every chunk checksum is verified and metadata is bounded (4 MiB in
+all, compressed text and ICC profiles counted inflated). Anything else is a 415.
+Large images are subsampled while decoding (at most twice the `view.jpg` size
+per axis, and a decoded raster of at most 33 MB), so any accepted upload needs
+about 45 MB of heap at most. Images are processed one at a time on a single
+thread.
 
 ### `GET /api/v1/screenshots` (authentication optional)
 
@@ -312,7 +318,7 @@ a change needs a server restart):
 |---|---|---|
 | `enabled` | `true` | Run the service with the Minecraft server |
 | `port` | `8102` | TCP port of the HTTP service |
-| `bindAddress` | `0.0.0.0` | Address to listen on (`127.0.0.1` when the reverse proxy runs on the same machine) |
+| `bindAddress` | `0.0.0.0` | Address to listen on: every interface by default (needed in containers); `127.0.0.1` when the reverse proxy runs on the same machine, otherwise let only the proxy reach the port |
 | `dataDir` | `scrapbook` | Storage folder, relative to the server folder unless absolute: `store/` and `media/` |
 | `title` | `Scrapbook` | Title shown by the web gallery |
 | `restrictToKnownPlayers` | `true` | Only players listed in `usercache.json` (or who authenticated before) can authenticate; re-read when it changes. `false`: anyone with a Minecraft account |
@@ -323,7 +329,7 @@ a change needs a server restart):
 | `ratePerMinute` | `30` | Uploads per minute per player |
 | `authRatePerMinute` | `20` | Authentication requests (challenge and verify together) per minute per client IP address |
 | `tokenDays` | `30` | Token lifetime |
-| `trustedProxies` | `["127.0.0.1", "::1"]` | Addresses or CIDR ranges of reverse proxies whose `X-Forwarded-For` is trusted |
+| `trustedProxies` | `["127.0.0.1", "::1"]` | Addresses or CIDR ranges of reverse proxies whose `X-Forwarded-For` is trusted. A proxy on another host or container must be listed, or every player counts as the same client for `authRatePerMinute` |
 | `publicUrl` | empty | External address of the gallery, for integrations (e.g. map markers) |
 | `blueMapUrl` | empty | External address of BlueMap, for the gallery's "Show on map" link |
 | `blueMapMarkers` | `true` | BlueMap integration: markers for public screenshots (only if BlueMap is installed) |
@@ -345,7 +351,11 @@ The environment variables of the Python service are gone (`SCRAPBOOK_DATA_DIR`,
 `FORWARDED_ALLOW_IPS`): each has the key of the same meaning above.
 
 Every request body is capped at 64 KiB, except the screenshot upload, which has
-its own limit; both are enforced while the body is read. Uploads are streamed
+its own limit; both are enforced while the body is read. When a declared
+`Content-Length` is over the limit, the service reads (and discards) the body
+before answering 413 only up to a bound (twice the limit; 4 MiB for JSON routes
+with a valid token), so that the client sees the 413; beyond it the connection
+is closed. Anonymous clients can never make it read more than 128 KiB. Uploads are streamed
 to a temporary file in the data folder, never held in memory.
 
 **Storage.** Metadata lives in JSON files under `store/` (`players.json`,
@@ -361,18 +371,35 @@ and avatar records; the service refuses to start on a folder that still has
 only the old database.
 
 **Threads.** Nothing runs on the Minecraft server thread: the service starts
-after the server has started, on its own threads (daemon, below normal
-priority): a small HTTP pool with a bounded queue (when it is full the request
-gets 503), one image thread at minimum priority, two threads for avatar
-fetches, one for integration events. It stops when the server stops, within a
-few seconds at most.
+after the server has started, on its own daemon threads: a small HTTP pool with
+a bounded queue (when it is full the request gets 503), one image thread (every
+decode and encode, so at most one core and a bounded amount of heap), two
+threads for avatar fetches, one for integration events and one HTTP watchdog.
+Thread priorities are not relied on (the JVM ignores them on Linux by
+default): the protection of the game is that the CPU-heavy work is confined to
+one thread, and the rebuild of migrated variants at startup pauses after each
+screenshot for twice as long as it took (at most a third of one core). It stops
+when the server stops, within a few seconds at most.
+
+**Slow clients.** The JDK HTTP server has no timeouts of its own, so the service
+watches every exchange: the request line and headers must arrive within 20 s;
+while the body is read or the response written, a client that moves less than
+8 KiB/s during three 10 s periods in a row in which the worker was waiting on
+it is disconnected (a slow but steady upload is not); closing an exchange must
+end within 15 s. Only time spent waiting on the network counts, never the
+service's own work. A reverse proxy that buffers requests and responses (nginx
+and Caddy do by default) absorbs slow clients before they reach the service.
 
 **Integration hooks** (for server-side integrations such as map markers):
 `ScrapbookServer.addListener(ScreenshotListener)` is notified, on a dedicated
 service thread, when a screenshot becomes public, stops being public, is
 deleted, or a public one changes caption;
 `ScrapbookServer.publicScreenshotsWithWorld()` lists the public screenshots
-that have `world` data. The running service is
+that have `world` data (an immutable snapshot, replaced after every change and
+read without any lock: it never blocks). Listener events are queued (10,000 at
+most); if a listener falls that far behind, further events are dropped with a
+log line and, once the backlog is gone, `ScreenshotListener.eventsLost()` asks
+it to rebuild from that list. The running service is
 `ScrapbookServerMod.service()`. `ScrapbookServer.setBlueMapMaps(...)` is how the BlueMap
 integration tells the service which map shows which dimension (see BlueMap).
 
@@ -380,9 +407,11 @@ integration tells the service which map shows which dimension (see BlueMap).
 
 Optional integration on the dedicated server (`neoforge/BlueMapIntegration`; the only
 class that touches BlueMap types, loaded only when `ModList.isLoaded("bluemap")`, declared
-as an optional dependency of the server side). Built against BlueMapAPI 2.7.x (the API
-of BlueMap 5.x), compile time only. If the BlueMap classes cannot be linked it logs one
-line and the markers are off; Scrapbook is unaffected. `blueMapMarkers = false` switches
+as an optional dependency of the server side, with version range `*`: FML refuses to
+load when an installed optional dependency is outside its range, so no version is ever
+excluded there). Built against BlueMapAPI 2.7.x (the API of BlueMap 5.x), compile time
+only. If the BlueMap classes cannot be linked it logs one line and the markers are off;
+Scrapbook is unaffected. `blueMapMarkers = false` switches
 it off.
 
 **Markers.** On every BlueMap map whose world shows the dimension of a screenshot
@@ -423,7 +452,10 @@ address).
   a toast "Screenshot uploaded" and a chat message with the clickable actions
   `[Publish]` and `[Open gallery]`. On failure the toast says so and the
   screenshot stays queued for another attempt; the local file is never touched.
-- **Xaero's Minimap (optional).** If it is installed, the viewer of a screenshot
+- **Xaero's Minimap (optional, any version: one the integration cannot use only
+  switches it off).** If it is installed and the player is in a world on the
+  configured server (the same rule as automatic uploads: `serverAddresses`, never in
+  single player), the viewer of a screenshot
   with `world` data has an "Add waypoint" button: it creates a waypoint named after
   the caption (or the owner), at the screenshot's position, in the waypoint world of
   its dimension. If Xaero has no such world yet (a dimension never visited on this

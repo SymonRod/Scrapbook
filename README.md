@@ -62,8 +62,10 @@ Not done yet, roughly in order:
 - [x] **Xaero waypoints**: an "Add waypoint" button in the full-screen viewer
       creates a Xaero's Minimap waypoint at the place of a screenshot, in its
       dimension (only if Xaero already knows that dimension on the server;
-      otherwise the position goes to the chat, with a copy button). Optional
-      dependency, built against Xaero's Minimap 26.5.0.
+      otherwise the position goes to the chat, with a copy button), and only on
+      the configured server. Optional dependency, built against Xaero's Minimap
+      26.5.0; any installed version is accepted (an incompatible one only
+      switches the button off).
 - [ ] **"Take me there"**: teleport to the place of a screenshot with a
       configurable command.
 - [ ] **Chat announcement** on the Minecraft server (over RCON) when someone

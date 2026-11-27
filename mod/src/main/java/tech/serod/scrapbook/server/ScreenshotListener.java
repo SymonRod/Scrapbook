@@ -22,4 +22,12 @@ public interface ScreenshotListener {
     /** The caption of a public screenshot changed (it may now be {@code null}). */
     default void captionChanged(ScreenshotInfo screenshot) {
     }
+
+    /**
+     * Some events were dropped because the listeners were not keeping up (the queue is
+     * bounded). Called once the backlog is gone: rebuild from
+     * {@link ScrapbookServer#publicScreenshotsWithWorld}, which is up to date.
+     */
+    default void eventsLost() {
+    }
 }

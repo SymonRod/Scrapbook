@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Locale;
 import net.minecraft.ChatFormatting;
 import net.minecraft.Util;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.PlayerFaceRenderer;
@@ -23,6 +24,7 @@ import tech.serod.scrapbook.api.model.PlayerRef;
 import tech.serod.scrapbook.api.model.Screenshot;
 import tech.serod.scrapbook.api.model.WorldInfo;
 import tech.serod.scrapbook.client.ScrapbookServices;
+import tech.serod.scrapbook.client.ScreenshotHandler;
 import tech.serod.scrapbook.client.XaeroWaypoints;
 
 /**
@@ -147,7 +149,10 @@ final class ViewerScreen extends Screen implements GalleryUi {
             delete.active = !busy;
             buttons.add(delete);
         }
-        if (s.world() != null && s.world().dimension() != null && XaeroWaypoints.isAvailable()) {
+        // Only where the coordinates mean something: on the configured server, not in single
+        // player or on another server.
+        if (s.world() != null && s.world().dimension() != null && XaeroWaypoints.isAvailable()
+                && ScreenshotHandler.onConfiguredServer(Minecraft.getInstance())) {
             buttons.add(Button.builder(Component.translatable("scrapbook.viewer.add_waypoint"), b -> addWaypoint())
                     .tooltip(Tooltip.create(Component.translatable("scrapbook.viewer.add_waypoint.tooltip"))).build());
         }
@@ -220,7 +225,7 @@ final class ViewerScreen extends Screen implements GalleryUi {
     /** Adds a Xaero waypoint at the screenshot's position; on the main thread, as Xaero requires. */
     private void addWaypoint() {
         Screenshot s = current();
-        if (s == null || s.world() == null) {
+        if (s == null || s.world() == null || !ScreenshotHandler.onConfiguredServer(Minecraft.getInstance())) {
             return;
         }
         WorldInfo world = s.world();

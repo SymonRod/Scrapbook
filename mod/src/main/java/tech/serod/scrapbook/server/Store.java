@@ -43,7 +43,9 @@ import org.slf4j.LoggerFactory;
  *
  * Every change rewrites the affected file atomically (see {@link AtomicFiles}) while holding
  * the write lock, so the files always match the index and a crash never corrupts them.
- * Reads only touch memory.
+ * Reads only touch memory, but take the read lock, so they may wait for a writer's fsync;
+ * {@link #publicWithWorld} is the exception: an immutable snapshot replaced after every
+ * change, read without any lock (it is what server-side integrations use).
  */
 final class Store {
     static final int FORMAT = 1;
@@ -104,6 +106,8 @@ final class Store {
     private final Map<String, Map<String, String>> byHash = new HashMap<>();
     private final Map<String, Long> usedBytes = new HashMap<>();
     private final Map<String, Integer> counts = new HashMap<>();
+    /** Public screenshots with a world position, newest first; replaced (never changed) under the write lock. */
+    private volatile List<ScreenshotInfo> publicWithWorld = List.of();
 
     Store(Path storeDir, Clock clock) {
         this.dir = storeDir;
@@ -188,6 +192,7 @@ final class Store {
             for (Shot s : shots.values()) {
                 players.computeIfAbsent(s.owner(), u -> new PlayerEntry("?", s.uploadedAt()));
             }
+            refreshSnapshot();
             LOG.info("Scrapbook: loaded {} screenshots, {} players{}", shots.size(), players.size(),
                     skipped > 0 ? " (" + skipped + " records skipped, see above)" : "");
         } catch (IllegalStateException | ClassCastException | NullPointerException | UnsupportedOperationException e) {
@@ -263,6 +268,9 @@ final class Store {
                 }
                 tokens.remove(tokenHash);
                 throw e;
+            }
+            if (previous == null || !previous.name().equals(player.name())) {
+                refreshSnapshot(); // the owner name shown with the screenshots
             }
             try {
                 writeTokens();
@@ -434,6 +442,7 @@ final class Store {
             }
             AtomicFiles.write(shotFile(shot.id()), bytes(shotToJson(shot)));
             index(shot);
+            refreshSnapshot();
             return new InsertResult(InsertStatus.CREATED, shot);
         } finally {
             lock.writeLock().unlock();
@@ -466,6 +475,7 @@ final class Store {
                 AtomicFiles.write(shotFile(id), bytes(shotToJson(updated)));
                 unindex(old);
                 index(updated);
+                refreshSnapshot();
             }
             return new Shot[] {old, updated};
         } finally {
@@ -483,6 +493,7 @@ final class Store {
             }
             AtomicFiles.delete(shotFile(id));
             unindex(old);
+            refreshSnapshot();
             return old;
         } finally {
             lock.writeLock().unlock();
@@ -551,6 +562,32 @@ final class Store {
         } finally {
             lock.readLock().unlock();
         }
+    }
+
+    /**
+     * Every public screenshot that has a world position, newest first: an immutable list,
+     * read without taking any lock (never waits for a writer).
+     */
+    List<ScreenshotInfo> publicWithWorld() {
+        return publicWithWorld;
+    }
+
+    /** Under the write lock, after every change that can affect {@link #publicWithWorld}. */
+    private void refreshSnapshot() {
+        List<ScreenshotInfo> out = new ArrayList<>();
+        for (Shot s : ordered) {
+            if (s.isPublic() && s.world() != null) {
+                PlayerEntry p = players.get(s.owner());
+                out.add(info(s, p == null ? "?" : p.name()));
+            }
+        }
+        publicWithWorld = List.copyOf(out);
+    }
+
+    private static ScreenshotInfo info(Shot s, String ownerName) {
+        return new ScreenshotInfo(s.id(), s.owner(), ownerName, s.isPublic(), s.caption(),
+                Instant.parse(s.takenAt()), Instant.parse(s.uploadedAt()), s.width(), s.height(), s.sizeBytes(),
+                s.world());
     }
 
     ScreenshotInfo info(Shot s) {

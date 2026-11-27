@@ -70,10 +70,17 @@ abstract class TestEnv {
 
     /** Starts the service with the defaults changed by {@code tweak}. */
     ScrapbookServer start(Consumer<ServerConfig.Builder> tweak) throws IOException {
+        return start(tweak, s -> {
+        });
+    }
+
+    /** Starts the service with the defaults changed by {@code tweak}, after {@code before} (package hooks). */
+    ScrapbookServer start(Consumer<ServerConfig.Builder> tweak, Consumer<ScrapbookServer> before) throws IOException {
         ServerConfig.Builder b = defaults();
         tweak.accept(b);
         config = b.build();
         server = new ScrapbookServer(config);
+        before.accept(server);
         server.start();
         started.add(server);
         return server;

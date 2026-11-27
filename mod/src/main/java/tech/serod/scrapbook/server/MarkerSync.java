@@ -66,6 +66,14 @@ public final class MarkerSync implements ScreenshotListener {
         }
     }
 
+    /** Events were dropped: rebuild every marker from the current list, if attached. */
+    @Override
+    public synchronized void eventsLost() {
+        if (board != null) {
+            attach(board);
+        }
+    }
+
     /** The map plugin went away (its maps are gone with it): stop updating the old board. */
     public synchronized void detach() {
         board = null;

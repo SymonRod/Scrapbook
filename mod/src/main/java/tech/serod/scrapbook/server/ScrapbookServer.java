@@ -22,17 +22,21 @@ import org.slf4j.LoggerFactory;
  * The Scrapbook service: HTTP API, media, web gallery and on-disk store. Plain Java (JDK,
  * Gson, SLF4J): it knows nothing about Minecraft.
  *
- * <p>Threads, all daemon and below normal priority: a small HTTP pool with a bounded queue
- * (when it is full the request gets 503), one image thread at minimum priority (every
- * decode and encode, so CPU and heap use are bounded), two threads for outgoing avatar
- * fetches and one for listener events. {@link #stop} returns within its deadline.
+ * <p>Threads, all daemon: a small HTTP pool with a bounded queue (when it is full the
+ * request gets 503), one image thread (every decode and encode, so CPU use is at most one
+ * core and heap use is bounded, see {@link Images}), two threads for outgoing avatar
+ * fetches, one for listener events and one HTTP watchdog (see {@link Watchdog}). Thread
+ * priorities are set but not relied on: HotSpot ignores them on Linux by default. What
+ * keeps the game unaffected is that nothing runs on its thread, heavy work is confined to
+ * the single image thread, and background rebuilds are throttled (see {@link Variants}).
+ * {@link #stop} returns within its deadline.
  */
 public final class ScrapbookServer {
     private static final Logger LOG = LoggerFactory.getLogger("scrapbook");
 
     private final ServerConfig config;
     private final Events events = new Events();
-    private Store store;
+    private volatile Store store;
     private Variants variants;
     private Api api;
     private HttpServer http;
@@ -40,6 +44,9 @@ public final class ScrapbookServer {
     private ThreadPoolExecutor overflowPool;
     private ThreadPoolExecutor imagePool;
     private ThreadPoolExecutor netPool;
+    private Watchdog watchdog;
+    private Watchdog.Settings watchdogSettings = Watchdog.Settings.defaults();
+    private Variants.Maker variantMaker;
     private volatile boolean running;
     private volatile boolean stopped;
     private volatile Map<String, String> blueMapMaps = Map.of();
@@ -54,8 +61,7 @@ public final class ScrapbookServer {
 
     /**
      * Loads the store and starts listening. Blocking (disk reads, socket bind): call it from
-     * a service thread, never from the Minecraft server thread. The threads it creates
-     * inherit the caller's priority, so call it from a low-priority thread.
+     * a service thread, never from the Minecraft server thread.
      *
      * @throws IOException          if the store cannot be read or the port cannot be bound
      * @throws IllegalStateException if the data folder still holds the Python service's
@@ -91,6 +97,9 @@ public final class ScrapbookServer {
         imagePool = Threads.pool("Scrapbook-Images", 1, 64, Thread.MIN_PRIORITY, new ThreadPoolExecutor.AbortPolicy());
         netPool = Threads.pool("Scrapbook-Net", 2, 32, Thread.NORM_PRIORITY - 1, new ThreadPoolExecutor.AbortPolicy());
         variants = new Variants(store, storage, config, imagePool);
+        if (variantMaker != null) {
+            variants.maker(variantMaker);
+        }
         Avatars avatars = new Avatars(store, storage, config, netPool);
         api = new Api(config, store, storage, avatars, variants, events, () -> blueMapMaps);
 
@@ -102,10 +111,12 @@ public final class ScrapbookServer {
                 (r, pool) -> overflowPool.execute(r));
 
         InetSocketAddress address = new InetSocketAddress(InetAddress.getByName(config.bindAddress()), config.port());
+        watchdog = new Watchdog(watchdogSettings);
         http = HttpServer.create(address, 64);
         http.createContext("/", api);
-        http.setExecutor(httpPool);
-        // The JDK server's dispatcher thread inherits daemon status and priority from here.
+        // Every exchange, the 503 ones on the overflow thread included, runs under the watchdog.
+        http.setExecutor(watchdog.wrap(httpPool));
+        // The JDK server's dispatcher thread inherits daemon status from here.
         http.start();
         running = true;
 
@@ -195,6 +206,9 @@ public final class ScrapbookServer {
                 Thread.currentThread().interrupt();
             }
         }
+        if (watchdog != null) {
+            watchdog.stop();
+        }
         List<ExecutorService> pools = new ArrayList<>();
         for (ExecutorService p : new ExecutorService[] {httpPool, overflowPool, imagePool, netPool, events.executor()}) {
             if (p != null) {
@@ -241,25 +255,38 @@ public final class ScrapbookServer {
     }
 
     /**
-     * Every public screenshot that has a world position, newest first. Reads memory only;
-     * callable from any thread once {@link #start} has returned.
+     * Every public screenshot that has a world position, newest first (immutable). Never
+     * blocks: it returns a snapshot the store replaces after each change, without taking
+     * any lock, so it is safe from any thread (map plugin threads, the server thread).
+     * Empty before {@link #start}.
      */
     public List<ScreenshotInfo> publicScreenshotsWithWorld() {
         Store s = store;
-        if (s == null) {
-            return List.of();
-        }
-        List<ScreenshotInfo> out = new ArrayList<>();
-        for (Store.Shot shot : s.all()) {
-            if (shot.isPublic() && shot.world() != null) {
-                out.add(s.info(shot));
-            }
-        }
-        return out;
+        return s == null ? List.of() : s.publicWithWorld();
     }
 
     /** For tests in this package. */
     Store store() {
         return store;
+    }
+
+    /** For tests in this package: call before {@link #start}. */
+    void watchdogSettings(Watchdog.Settings settings) {
+        watchdogSettings = settings;
+    }
+
+    /** For tests in this package: call before {@link #start}. */
+    void variantMaker(Variants.Maker maker) {
+        variantMaker = maker;
+    }
+
+    /** For tests in this package. */
+    Watchdog watchdog() {
+        return watchdog;
+    }
+
+    /** For tests in this package. */
+    Variants variants() {
+        return variants;
     }
 }

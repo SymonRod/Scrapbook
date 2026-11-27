@@ -42,6 +42,44 @@ final class Images {
     /** Largest single text chunk and total text, like the Python service (Pillow limits). */
     static final long MAX_TEXT_CHUNK = 1024 * 1024;
     static final long MAX_TEXT_TOTAL = 4 * 1024 * 1024;
+    /** Longest accepted side of an upload (an 8K screenshot is 7680 wide). */
+    static final int MAX_SIDE = 16384;
+    /** Most elongated accepted upload (32:9 is about 3.6). */
+    static final int MAX_ASPECT = 8;
+    /**
+     * Largest decoded raster: twice the view size on each axis at 4 bytes per pixel
+     * (3840x2160 RGBA, 33 MB). Big images are subsampled while decoding to stay within it,
+     * whatever their size, bit depth or shape.
+     */
+    static final long MAX_DECODED_BYTES = 2L * VIEW_W * 2 * VIEW_H * 4;
+    /** Largest downscale factor the resampler accepts on one axis (bounds its tables). */
+    static final int MAX_RESIZE_RATIO = 64;
+
+    /**
+     * What a PNG may be before anything is decoded. Whatever passes these checks is decoded
+     * within {@link #MAX_DECODED_BYTES}: they bound the work (pixels to inflate) and keep
+     * the shapes sane, not the heap.
+     *
+     * @param maxPixels largest width x height
+     * @param maxSide   largest width or height
+     * @param maxAspect largest ratio between the long and the short side
+     */
+    record Limits(long maxPixels, int maxSide, int maxAspect) {
+        /** Uploads. */
+        static Limits upload(long maxPixels) {
+            return new Limits(maxPixels, MAX_SIDE, MAX_ASPECT);
+        }
+
+        /** Originals accepted in the past under looser rules (migrated from the Python service). */
+        static Limits stored(long maxPixels) {
+            return new Limits(Math.max(maxPixels, 40_000_000L), 65_535, 65_535);
+        }
+
+        /** Only the pixel count (small images such as skins). */
+        static Limits pixels(long maxPixels) {
+            return new Limits(maxPixels, Integer.MAX_VALUE, Integer.MAX_VALUE);
+        }
+    }
 
     static final class InvalidImage extends Exception {
         InvalidImage(String message) {
@@ -54,6 +92,33 @@ final class Images {
     }
 
     record Size(int width, int height) {
+    }
+
+    /** The IHDR fields that matter here. */
+    record Header(int width, int height, int bitDepth, int colorType, int interlace) {
+        Size size() {
+            return new Size(width, height);
+        }
+
+        /** Samples per pixel in the file (a palette index counts as one). */
+        int channels() {
+            return switch (colorType) {
+                case 2 -> 3;
+                case 4 -> 2;
+                case 6 -> 4;
+                default -> 1;
+            };
+        }
+
+        /** Bytes per pixel of the raster ImageIO decodes this into (at least one). */
+        int decodedBytesPerPixel() {
+            return channels() * (bitDepth == 16 ? 2 : 1);
+        }
+
+        /** Bytes of filtered scanlines the decoder has to inflate. */
+        long rawBytes() {
+            return (long) height * (1 + ((long) width * channels() * bitDepth + 7) / 8);
+        }
     }
 
     /** Result of {@link #makeVariants}: temporary files the caller moves into storage. */
@@ -83,17 +148,18 @@ final class Images {
     // ------------------------------------------------------------------ PNG structure
 
     /**
-     * Checks the PNG structure without decoding pixels: signature, IHDR first with a size
-     * within {@code maxPixels}, every chunk CRC, bounded text chunks, IEND present. This is
-     * what keeps decompression bombs from ever reaching the decoder.
+     * Checks the PNG structure without decoding pixels: signature, a valid IHDR first with
+     * a size within {@code limits}, every chunk CRC, bounded metadata (compressed metadata is
+     * inflated here, counting, never stored), IEND present. This is what keeps
+     * decompression bombs from ever reaching the decoder.
      */
-    static Size checkPng(Path file, long maxPixels) throws InvalidImage, IOException {
+    static Header checkPng(Path file, Limits limits) throws InvalidImage, IOException {
         try (DataInputStream in = new DataInputStream(new java.io.BufferedInputStream(Files.newInputStream(file), 65536))) {
-            return checkPng(in, maxPixels);
+            return checkPng(in, limits);
         }
     }
 
-    static Size checkPng(DataInputStream in, long maxPixels) throws InvalidImage, IOException {
+    static Header checkPng(DataInputStream in, Limits limits) throws InvalidImage, IOException {
         byte[] sig = new byte[8];
         try {
             in.readFully(sig);
@@ -105,7 +171,7 @@ final class Images {
         }
         CRC32 crc = new CRC32();
         byte[] buf = new byte[65536];
-        Size size = null;
+        Header header = null;
         long text = 0;
         boolean first = true;
         try {
@@ -114,17 +180,15 @@ final class Images {
                 byte[] type = new byte[4];
                 in.readFully(type);
                 String name = new String(type, StandardCharsets.ISO_8859_1);
-                if (length > Integer.MAX_VALUE || !name.chars().allMatch(Character::isLetter)) {
+                if (length > Integer.MAX_VALUE || !name.chars().allMatch(c -> (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) {
                     throw new InvalidImage("corrupt PNG chunk");
                 }
                 if (first != name.equals("IHDR")) {
                     throw new InvalidImage("corrupt PNG: IHDR must come first");
                 }
-                if (name.equals("tEXt") || name.equals("zTXt") || name.equals("iTXt")) {
-                    text += length;
-                    if (length > MAX_TEXT_CHUNK || text > MAX_TEXT_TOTAL) {
-                        throw new InvalidImage("PNG text chunks too large");
-                    }
+                boolean metadata = name.equals("tEXt") || name.equals("zTXt") || name.equals("iTXt") || name.equals("iCCP");
+                if (metadata && length > MAX_TEXT_CHUNK) {
+                    throw new InvalidImage("PNG metadata too large");
                 }
                 crc.reset();
                 crc.update(type);
@@ -135,13 +199,16 @@ final class Images {
                     byte[] ihdr = new byte[13];
                     in.readFully(ihdr);
                     crc.update(ihdr);
-                    long w = ((ihdr[0] & 0xFFL) << 24) | ((ihdr[1] & 0xFF) << 16) | ((ihdr[2] & 0xFF) << 8) | (ihdr[3] & 0xFF);
-                    long h = ((ihdr[4] & 0xFFL) << 24) | ((ihdr[5] & 0xFF) << 16) | ((ihdr[6] & 0xFF) << 8) | (ihdr[7] & 0xFF);
-                    if (w <= 0 || h <= 0 || w * h > maxPixels || w > Integer.MAX_VALUE || h > Integer.MAX_VALUE) {
-                        throw new InvalidImage("image dimensions not accepted");
-                    }
-                    size = new Size((int) w, (int) h);
+                    header = header(ihdr, limits);
                     first = false;
+                } else if (metadata) {
+                    byte[] data = new byte[(int) length];
+                    in.readFully(data);
+                    crc.update(data);
+                    text += metadataSize(name, data, MAX_TEXT_TOTAL - text);
+                    if (text > MAX_TEXT_TOTAL) {
+                        throw new InvalidImage("PNG metadata too large");
+                    }
                 } else {
                     long left = length;
                     while (left > 0) {
@@ -157,12 +224,104 @@ final class Images {
                     throw new InvalidImage("corrupt PNG: bad chunk checksum");
                 }
                 if (name.equals("IEND")) {
-                    return size;
+                    return header;
                 }
             }
         } catch (EOFException e) {
             throw new InvalidImage("truncated PNG");
         }
+    }
+
+    private static Header header(byte[] ihdr, Limits limits) throws InvalidImage {
+        long w = ((ihdr[0] & 0xFFL) << 24) | ((ihdr[1] & 0xFF) << 16) | ((ihdr[2] & 0xFF) << 8) | (ihdr[3] & 0xFF);
+        long h = ((ihdr[4] & 0xFFL) << 24) | ((ihdr[5] & 0xFF) << 16) | ((ihdr[6] & 0xFF) << 8) | (ihdr[7] & 0xFF);
+        int depth = ihdr[8] & 0xFF;
+        int colorType = ihdr[9] & 0xFF;
+        int interlace = ihdr[12] & 0xFF;
+        boolean validDepth = switch (colorType) {
+            case 0 -> depth == 1 || depth == 2 || depth == 4 || depth == 8 || depth == 16;
+            case 3 -> depth == 1 || depth == 2 || depth == 4 || depth == 8;
+            case 2, 4, 6 -> depth == 8 || depth == 16;
+            default -> false;
+        };
+        if (!validDepth || ihdr[10] != 0 || ihdr[11] != 0 || interlace > 1) {
+            throw new InvalidImage("corrupt PNG header");
+        }
+        if (w <= 0 || h <= 0 || w > limits.maxSide() || h > limits.maxSide() || w * h > limits.maxPixels()
+                || Math.max(w, h) > (long) limits.maxAspect() * Math.min(w, h)) {
+            throw new InvalidImage("image dimensions not accepted");
+        }
+        Header header = new Header((int) w, (int) h, depth, colorType, interlace);
+        // Work to inflate: at most what an 8-bit RGBA image of the largest size would need
+        // (16-bit images may have half the pixels).
+        if (header.rawBytes() > limits.maxPixels() * 4 + h) {
+            throw new InvalidImage("image dimensions not accepted");
+        }
+        return header;
+    }
+
+    /**
+     * Size a metadata chunk takes once decoded: its length, or for compressed text and ICC
+     * profiles what the compressed part inflates to, counted without storing it and stopping
+     * as soon as it goes over {@code budget}.
+     */
+    private static long metadataSize(String name, byte[] data, long budget) throws InvalidImage {
+        int nul = indexOf(data, 0);
+        if (nul < 0) {
+            throw new InvalidImage("corrupt PNG metadata");
+        }
+        int compressed = -1;
+        if (name.equals("zTXt") || name.equals("iCCP")) {
+            compressed = nul + 2;
+        } else if (name.equals("iTXt")) {
+            if (nul + 2 >= data.length) {
+                throw new InvalidImage("corrupt PNG metadata");
+            }
+            if (data[nul + 1] != 0) {
+                int lang = indexOf(data, nul + 3);
+                int keyword = lang < 0 ? -1 : indexOf(data, lang + 1);
+                if (keyword < 0) {
+                    throw new InvalidImage("corrupt PNG metadata");
+                }
+                compressed = keyword + 1;
+            }
+        }
+        if (compressed < 0) {
+            return data.length;
+        }
+        if (compressed > data.length) {
+            throw new InvalidImage("corrupt PNG metadata");
+        }
+        java.util.zip.Inflater inflater = new java.util.zip.Inflater();
+        try {
+            inflater.setInput(data, compressed, data.length - compressed);
+            byte[] out = new byte[16384];
+            long total = compressed;
+            while (!inflater.finished()) {
+                int n = inflater.inflate(out);
+                total += n;
+                if (total > budget) {
+                    throw new InvalidImage("PNG metadata too large");
+                }
+                if (n == 0 && (inflater.needsInput() || inflater.needsDictionary())) {
+                    break; // truncated stream: the decoder will reject or ignore it
+                }
+            }
+            return total;
+        } catch (java.util.zip.DataFormatException e) {
+            throw new InvalidImage("corrupt PNG metadata");
+        } finally {
+            inflater.end();
+        }
+    }
+
+    private static int indexOf(byte[] data, int from) {
+        for (int i = from; i < data.length; i++) {
+            if (data[i] == 0) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     // ------------------------------------------------------------------ decoding
@@ -177,13 +336,18 @@ final class Images {
 
     /** Decodes a PNG (structure already checked), subsampled by an integer factor. */
     static BufferedImage decode(ImageInputStream source, int subsampling) throws InvalidImage {
+        return decode(source, subsampling, subsampling);
+    }
+
+    /** Decodes a PNG (structure already checked), keeping one pixel every {@code sx} x {@code sy}. */
+    static BufferedImage decode(ImageInputStream source, int sx, int sy) throws InvalidImage {
         ImageReader reader = null;
         try (ImageInputStream iis = source) {
             reader = pngReader();
             reader.setInput(iis, true, true);
             ImageReadParam param = reader.getDefaultReadParam();
-            if (subsampling > 1) {
-                param.setSourceSubsampling(subsampling, subsampling, 0, 0);
+            if (sx > 1 || sy > 1) {
+                param.setSourceSubsampling(sx, sy, 0, 0);
             }
             return reader.read(0, param);
         } catch (IOException | RuntimeException e) {
@@ -207,6 +371,10 @@ final class Images {
     }
 
     static Rows rows(BufferedImage img) {
+        Rows fast = interleavedRows(img);
+        if (fast != null) {
+            return fast;
+        }
         return new Rows() {
             @Override
             public int width() {
@@ -221,6 +389,53 @@ final class Images {
             @Override
             public void row(int y, int[] out) {
                 img.getRGB(0, y, img.getWidth(), 1, out, 0, img.getWidth());
+            }
+        };
+    }
+
+    /**
+     * What the PNG reader gives for 8-bit RGB and RGBA (screenshots): bytes read straight from
+     * the raster, several times faster than {@link BufferedImage#getRGB} and the same values.
+     * {@code null} for any other layout.
+     */
+    private static Rows interleavedRows(BufferedImage img) {
+        int type = img.getType();
+        if (type != BufferedImage.TYPE_3BYTE_BGR && type != BufferedImage.TYPE_4BYTE_ABGR) {
+            return null;
+        }
+        java.awt.image.WritableRaster raster = img.getRaster();
+        if (raster.getParent() != null || raster.getSampleModelTranslateX() != 0 || raster.getSampleModelTranslateY() != 0
+                || !(raster.getDataBuffer() instanceof java.awt.image.DataBufferByte db) || db.getNumBanks() != 1
+                || !(raster.getSampleModel() instanceof java.awt.image.PixelInterleavedSampleModel sm)) {
+            return null;
+        }
+        byte[] data = db.getData();
+        int offset = db.getOffset();
+        int stride = sm.getScanlineStride();
+        int pixel = sm.getPixelStride();
+        int[] bands = sm.getBandOffsets(); // R, G, B[, A]
+        boolean alpha = bands.length == 4;
+        int width = img.getWidth();
+        int height = img.getHeight();
+        return new Rows() {
+            @Override
+            public int width() {
+                return width;
+            }
+
+            @Override
+            public int height() {
+                return height;
+            }
+
+            @Override
+            public void row(int y, int[] out) {
+                int p = offset + y * stride;
+                for (int x = 0; x < width; x++, p += pixel) {
+                    int a = alpha ? data[p + bands[3]] & 0xFF : 0xFF;
+                    out[x] = (a << 24) | ((data[p + bands[0]] & 0xFF) << 16) | ((data[p + bands[1]] & 0xFF) << 8)
+                            | (data[p + bands[2]] & 0xFF);
+                }
             }
         };
     }
@@ -244,9 +459,39 @@ final class Images {
         };
     }
 
+    /**
+     * Source subsampling for decoding an image of {@code header}'s size that will be
+     * downscaled to {@code target}: per axis, the smallest factor that leaves at most twice
+     * the target, then larger if needed to keep the raster within {@link #MAX_DECODED_BYTES}.
+     *
+     * @return {x factor, y factor}
+     */
+    static int[] subsampling(Header header, Size target) {
+        int sx = ceilDiv(header.width(), 2 * target.width());
+        int sy = ceilDiv(header.height(), 2 * target.height());
+        long bpp = header.decodedBytesPerPixel();
+        while ((long) ceilDiv(header.width(), sx) * ceilDiv(header.height(), sy) * bpp > MAX_DECODED_BYTES) {
+            // Coarsen the axis that is still further above its target.
+            if ((double) ceilDiv(header.width(), sx) / target.width() >= (double) ceilDiv(header.height(), sy) / target.height()) {
+                sx++;
+            } else {
+                sy++;
+            }
+        }
+        return new int[] {sx, sy};
+    }
+
+    private static int ceilDiv(int a, int b) {
+        return Math.max(1, (a + b - 1) / b);
+    }
+
     /** Box filter weights: for each output index, the source range and the overlap of each source pixel. */
     private record Weights(int[] start, int[] count, float[] weight, int stride) {
         static Weights of(int src, int dst) {
+            // (Also correct for src < dst, which only happens to 16-bit images coarsened to fit.)
+            if (dst <= 0 || src <= 0 || src > (long) dst * MAX_RESIZE_RATIO) {
+                throw new IllegalArgumentException("unsupported resize " + src + " -> " + dst);
+            }
             double scale = (double) src / dst;
             int stride = (int) Math.ceil(scale) + 2;
             int[] start = new int[dst];
@@ -349,7 +594,8 @@ final class Images {
 
     static void writeJpeg(int[] argb, int w, int h, float quality, Path target) throws IOException {
         BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
-        int[] rgb = new int[argb.length];
+        // Fill the image's own buffer: no second copy of the pixels.
+        int[] rgb = ((java.awt.image.DataBufferInt) img.getRaster().getDataBuffer()).getData();
         for (int i = 0; i < argb.length; i++) {
             int p = argb[i];
             int a = p >>> 24;
@@ -363,7 +609,6 @@ final class Images {
                 rgb[i] = (r << 16) | (g << 8) | b;
             }
         }
-        img.setRGB(0, 0, w, h, rgb, 0, w);
         Iterator<ImageWriter> it = ImageIO.getImageWritersByFormatName("jpeg");
         if (!it.hasNext()) {
             throw new IOException("no JPEG writer available");
@@ -403,15 +648,19 @@ final class Images {
     /**
      * Validates {@code png} and writes {@code thumb.png}, {@code thumb.jpg} and {@code view.jpg}
      * as temporary files in {@code tmpDir}.
+     *
+     * <p>Memory: the decoded raster is at most {@link #MAX_DECODED_BYTES} (33 MB) whatever the
+     * input, plus the view pixels (8 MB) and per-row buffers, so about 45 MB at worst.
      */
-    static Variants makeVariants(Path png, Path tmpDir, long maxPixels) throws InvalidImage, IOException {
-        Size size = checkPng(png, maxPixels);
+    static Variants makeVariants(Path png, Path tmpDir, Limits limits) throws InvalidImage, IOException {
+        Header header = checkPng(png, limits);
+        Size size = header.size();
         Size view = contain(size.width(), size.height(), VIEW_W, VIEW_H);
         Size thumb = contain(size.width(), size.height(), THUMB_W, THUMB_H);
-        // Very large images are decoded with point subsampling down to at least twice the
-        // view size, which bounds memory; the area average then does the real downscaling.
-        int sub = Math.max(1, Math.min(size.width() / (2 * view.width()), size.height() / (2 * view.height())));
-        BufferedImage img = decode(new FileImageInputStream(png.toFile()), sub);
+        // Big images are decoded with point subsampling down to at most twice the view size
+        // on each axis; the area average then does the real downscaling.
+        int[] sub = subsampling(header, view);
+        BufferedImage img = decode(new FileImageInputStream(png.toFile()), sub[0], sub[1]);
         boolean alpha = img.getColorModel().hasAlpha();
         int[] viewPx = resize(rows(img), view.width(), view.height());
         img = null; // let the decoded image go before the next allocations
@@ -422,7 +671,7 @@ final class Images {
             Files.write(v.thumbPng(), pngBytes(thumbPx, thumb.width(), thumb.height(), alpha));
             writeJpeg(thumbPx, thumb.width(), thumb.height(), THUMB_JPEG_QUALITY, v.thumbJpeg());
             writeJpeg(viewPx, view.width(), view.height(), VIEW_JPEG_QUALITY, v.viewJpeg());
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | Error e) {
             v.deleteQuietly();
             throw e;
         }
@@ -467,7 +716,7 @@ final class Images {
     static byte[] faceFromSkin(byte[] data) throws InvalidImage, IOException {
         Size size;
         try {
-            size = checkPng(new DataInputStream(new ByteArrayInputStream(data)), 64 * 64);
+            size = checkPng(new DataInputStream(new ByteArrayInputStream(data)), Limits.pixels(64 * 64)).size();
         } catch (InvalidImage e) {
             throw new InvalidImage("skin is not a valid PNG");
         }

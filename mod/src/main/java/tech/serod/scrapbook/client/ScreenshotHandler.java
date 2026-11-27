@@ -22,7 +22,7 @@ import tech.serod.scrapbook.api.model.WorldInfo;
  * the file (it writes it afterwards, on another thread): here only the world data is
  * read, then a background thread waits until the PNG is complete and queues it.
  */
-final class ScreenshotHandler {
+public final class ScreenshotHandler {
     private static final Logger LOGGER = LoggerFactory.getLogger("scrapbook");
     private static final Duration WRITE_TIMEOUT = Duration.ofSeconds(60);
     private static final Duration POLL = Duration.ofMillis(250);
@@ -51,13 +51,10 @@ final class ScreenshotHandler {
         Path file = target.toPath().toAbsolutePath().normalize();
         Instant takenAt = Instant.now();
         WorldInfo world = captureWorld(mc);
-        boolean multiplayer = mc.level != null && !mc.hasSingleplayerServer();
         boolean inWorld = mc.level != null;
-        ServerData server = mc.getCurrentServer();
         // Automatic upload only on the configured servers (any server if the list is empty);
         // elsewhere it behaves as in single player.
-        boolean auto = multiplayer && ClientConfig.autoUpload()
-                && ServerAddresses.matches(ClientConfig.serverAddresses(), server != null ? server.ip : null);
+        boolean auto = ClientConfig.autoUpload() && onConfiguredServer(mc);
         boolean share = ClientConfig.shareByDefault();
 
         services.rememberShot(new ScrapbookServices.PendingShot(file, takenAt, world));
@@ -99,5 +96,18 @@ final class ScreenshotHandler {
 
     private static double round(double v) {
         return Math.round(v * 100.0) / 100.0;
+    }
+
+    /**
+     * True when the player is in a world on a multiplayer server listed in
+     * {@code serverAddresses} (any multiplayer server if the list is empty): the world whose
+     * positions the screenshots in the gallery refer to. Never in single player.
+     */
+    public static boolean onConfiguredServer(Minecraft mc) {
+        if (mc.level == null || mc.hasSingleplayerServer()) {
+            return false;
+        }
+        ServerData server = mc.getCurrentServer();
+        return ServerAddresses.matches(ClientConfig.serverAddresses(), server != null ? server.ip : null);
     }
 }

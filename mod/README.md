@@ -93,9 +93,14 @@ simply ignored.
 Put the jar in the dedicated server's `mods/` folder. When the server has started, the
 service starts listening (default port 8102) and logs `Scrapbook service listening on …`;
 it stops when the server stops. It runs only on a dedicated server, never in single
-player or on a LAN world. Everything it does runs on its own threads (daemon, below
-normal priority): a small HTTP pool, one image thread, two threads for avatar fetches.
-When the HTTP pool and its queue are full, new requests get a quick 503.
+player or on a LAN world. Everything it does runs on its own daemon threads, never on the
+server thread: a small HTTP pool, one image thread (all decoding and encoding, so at most
+one core and about 45 MB of heap however large the uploaded image), two threads for avatar
+fetches. Thread priorities are not relied on (Linux ignores them unless the JVM is started
+with special flags); the first start after a migration rebuilds the old screenshots'
+variants in the background with pauses, using at most a third of one core. When the HTTP
+pool and its queue are full, new requests get a quick 503, and clients that stall or
+trickle are disconnected (see `CONTRACT.md`, "Slow clients").
 
 ### Configuration
 
@@ -105,7 +110,7 @@ needs a restart):
 ```toml
 enabled = true                  # run the service with this server
 port = 8102
-bindAddress = "0.0.0.0"         # "127.0.0.1" if the reverse proxy runs on this machine
+bindAddress = "0.0.0.0"         # every interface; "127.0.0.1" if the reverse proxy runs on this machine
 dataDir = "scrapbook"           # relative to the server folder unless absolute
 title = "Scrapbook"             # title of the web gallery
 restrictToKnownPlayers = true   # only players who joined this server (usercache.json)
@@ -116,7 +121,7 @@ quotaMb = 5120
 ratePerMinute = 30              # uploads per player
 authRatePerMinute = 20          # sign-in requests per client IP address
 tokenDays = 30
-trustedProxies = ["127.0.0.1", "::1"]   # proxies whose X-Forwarded-For is trusted
+trustedProxies = ["127.0.0.1", "::1"]   # proxies whose X-Forwarded-For is trusted (add yours if remote)
 publicUrl = ""                  # e.g. "https://scrapbook.example.com", for integrations
 blueMapUrl = ""                 # e.g. "https://map.example.com": "Show on map" link in the gallery
 blueMapMarkers = true           # BlueMap installed: public screenshots become map markers
@@ -139,14 +144,28 @@ so regulars who drop out of the file are not locked out. There is no ban list ye
 The service speaks plain HTTP and the mod accepts only `https://` addresses (except
 loopback), so put a TLS reverse proxy (Caddy, nginx, Traefik…) in front of it, at the
 root of its own host name (for example `https://scrapbook.example.com/`), not under a
-sub-path. Expose the proxy, not port 8102: bind the service to `127.0.0.1` when the
-proxy is on the same machine, or firewall the port.
+sub-path.
+
+> **Two settings to check when the proxy is not on the same machine (or container) as
+> the Minecraft server:**
+>
+> - **`trustedProxies` must list the proxy's address.** The default trusts only loopback.
+>   Behind a proxy on another host, every request comes from the proxy's address, so
+>   without it **all players count as one client** for the per-IP sign-in limit
+>   (`authRatePerMinute`, 20 per minute): a few players signing in at once lock everyone
+>   out for a minute. Add the proxy's address or CIDR range, e.g.
+>   `trustedProxies = ["127.0.0.1", "::1", "10.0.0.5"]`.
+> - **`bindAddress` defaults to `0.0.0.0`**: the service listens on every interface
+>   (needed in containers, where the proxy reaches it over the container network).
+>   Publish port 8102 only to the reverse proxy (firewall, or a container network without
+>   a public port mapping), never to the internet: otherwise clients can bypass the proxy,
+>   and could forge `X-Forwarded-For` if you trusted a broad range. When the proxy runs on
+>   the same machine, set `bindAddress = "127.0.0.1"` instead.
 
 - **Client IP.** The per-IP sign-in limit needs the real client address. It is taken
-  from `X-Forwarded-For` only for requests coming from `trustedProxies` (default:
-  loopback). If the proxy runs elsewhere (another machine, a container), add its address;
-  otherwise every player shares the proxy's limit. Never trust `*` if the port is
-  reachable without the proxy: clients could forge their address.
+  from `X-Forwarded-For` only for requests coming from `trustedProxies` (see above).
+  Never trust `*` or a broad range if the port is reachable without the proxy: clients
+  could forge their address.
 - **Body size.** Allow request bodies a little above `maxUploadMb` on the proxy
   (nginx `client_max_body_size 26m;`), and let it buffer requests (the default for
   nginx and Caddy): slow clients then hold the proxy, not the service's few threads.
@@ -201,7 +220,13 @@ Older versions used a separate Python service with a `db.sqlite3`. To move its d
 4. Point the reverse proxy at the new port, and delete `db.sqlite3` once all is well.
 
 The service refuses to start on a folder that has a `db.sqlite3` but no `store/`, so the
-old data is never shadowed by an empty store.
+old data is never shadowed by an empty store. Running the script again needs `--force`; it
+then refuses if the Java service has created screenshots since (it lists them; add
+`--discard-new-screenshots` to drop their records anyway), and removes
+`store/format.json` first, so an interrupted re-run leaves a folder the service refuses
+rather than a half-written store. Old originals that today's limits would refuse (see
+`CONTRACT.md`) are still served; if one cannot be turned into variants at all, it is
+skipped with a log line and its original is served as is.
 
 ### BlueMap
 

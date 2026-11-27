@@ -79,8 +79,6 @@ public final class ScrapbookServerMod {
             }
         }, "Scrapbook-Start");
         starter.setDaemon(true);
-        // The service's threads inherit this priority.
-        starter.setPriority(Thread.NORM_PRIORITY - 1);
         starter.start();
     }
 

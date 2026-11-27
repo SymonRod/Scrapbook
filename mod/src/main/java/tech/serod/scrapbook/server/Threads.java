@@ -8,7 +8,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
-/** Thread pools of the service: daemon threads, below-normal priority, bounded queues. */
+/**
+ * Thread pools of the service: daemon threads, bounded queues. The priority given here is
+ * only a hint (HotSpot ignores it on Linux without {@code -XX:ThreadPriorityPolicy}): never
+ * count on it to protect the game.
+ */
 final class Threads {
     private Threads() {
     }

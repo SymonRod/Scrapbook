@@ -155,4 +155,22 @@ class MarkerSyncTest {
         attaches.join();
         assertTrue(board.shown.isEmpty(), "everything was unpublished again");
     }
+
+    @Test
+    void eventsLostRebuildsFromTheCurrentList() {
+        store.add(shot("a", true, "A", true));
+        store.add(shot("b", true, "B", true));
+        FakeBoard board = new FakeBoard();
+        sync.attach(board);
+        // Changes whose events were dropped.
+        store.remove(0);
+        store.add(shot("c", true, "C", true));
+        sync.eventsLost();
+        assertEquals(List.of("b", "c"), List.copyOf(board.shown.keySet()));
+        assertEquals(2, board.rebuilds);
+        // Not attached: nothing to do.
+        sync.detach();
+        sync.eventsLost();
+        assertEquals(2, board.rebuilds);
+    }
 }
